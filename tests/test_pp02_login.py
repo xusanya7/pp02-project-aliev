@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 
-from src.database import Database
+from src.database import Database, UserProfile
 from src.login_window import LoginWindow
 
 
@@ -53,6 +53,9 @@ def test_profile(dialog, login, role):
     dialog.login_button.click()
     assert dialog.result() == QDialog.Accepted
     assert dialog.main_window.isVisible()
+    label = dialog.main_window.profile_label
+    assert label.text() == f"Тестовый Пользователь {login} ({dialog.main_window.role_name})"
+    assert label.font().bold() and label.alignment() & Qt.AlignRight
     assert (dialog.main_window.user_id, dialog.main_window.role_id) == (login, role)
 
 
@@ -74,3 +77,11 @@ def test_guest(dialog):
     button(dialog, "Гость").click()
     assert dialog.main_window.isVisible()
     assert dialog.main_window.user_id is None and dialog.main_window.role_id is None
+
+
+@pytest.mark.parametrize("middle, expected", [
+    (None, "Пример Анна"), ("  ", "Пример Анна"), (" Игоревна ", "Пример Анна Игоревна"),
+])
+def test_full_name(middle, expected):
+    profile = UserProfile(1, 3, " Пример ", "Анна", middle, "Клиент")
+    assert profile.full_name == expected

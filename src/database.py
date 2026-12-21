@@ -37,7 +37,8 @@ class UserProfile(NamedTuple):
     @property
     def full_name(self):
         """Собрать отображаемое ФИО без пропуска для отсутствующего отчества."""
-        return ' '.join(part for part in (self.last_name, self.first_name, self.patronymic) if part)
+        parts = (self.last_name, self.first_name, self.patronymic)
+        return ' '.join(part.strip() for part in parts if part and part.strip())
 
 
 class DatabaseUnavailable(RuntimeError):
