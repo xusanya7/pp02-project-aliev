@@ -1,0 +1,5 @@
+PySide6==6.12.1
+psycopg[binary,pool]==3.3.10
+# Для отдельного модуля src.app предыдущей практики
+psycopg2-binary==2.9.13
+PyInstaller==6.21.0

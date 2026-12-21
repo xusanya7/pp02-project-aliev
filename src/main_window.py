@@ -1,0 +1,381 @@
+import logging
+from decimal import Decimal
+from pathlib import Path
+
+import psycopg
+from PySide6.QtCore import Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
+from PySide6.QtWidgets import (
+    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
+    QScrollArea, QVBoxLayout, QWidget,
+)
+
+from .database import DatabaseUnavailable
+from .discount import DISCOUNT_PERCENT, calculate_discount, calculate_price, discount_color
+
+
+RESOURCES = Path(__file__).with_name('resources')
+LOGGER = logging.getLogger(__name__)
+ALIGN_CENTER = Qt.AlignmentFlag.AlignCenter
+LOW_STOCK_LIMIT = 3
+CARD_BORDER = '#70B2AF'
+HOVER_BORDER = '#145F5A'
+HOVER_DURATION_MS = 160
+PRICE_PRECISION = Decimal('0.01')
+STYLE = """
+QMainWindow, QScrollArea, QWidget#catalog, QWidget#catalogContents, QWidget#overview, QWidget#loginWindow, QDialog { background: #FFFFFF; color: #000000; }
+QWidget#catalog_header { background: #D2F6E7; border-radius: 6px; }
+QLabel { color: #000000; font: 14px Calibri; }
+QLabel#heading { font-size: 24px; font-weight: bold; }
+QLabel#productName, QLabel#price { font-weight: bold; font-size: 17px; }
+QLabel#discount { color: #175150; }
+QLabel#catalog_status { color: #9a3412; padding: 3px; }
+QMessageBox { background: white; }
+QPushButton { color: #000000; background: #D2F6E7; border: 1px solid #70b2af; padding: 6px 11px; border-radius: 4px; }
+QPushButton:hover { background: #bce7d7; }
+QPushButton[primary="true"] { background: #70B2AF; }
+QPushButton:disabled { color: #555555; background: #E8EEF0; }
+QFrame#card { border: 1px solid #70b2af; border-radius: 6px; background: #FFFFFF; }
+QFrame#card[lowStock="true"] { background: #ff8080; }
+QFrame#card[lessonOutOfStock="true"] { background: #ADD8E6; }
+QComboBox, QLineEdit { color: #000000; background: #D2F6E7; border: 1px solid #70b2af; padding: 5px 10px; }
+QLineEdit#search_input { background: #FFFFFF; }
+QComboBox QAbstractItemView { color: #141c1f; background: white; selection-background-color: #d2f6e7; selection-color: #141c1f; }
+"""
+
+def configure_application(app):
+    """Применить общий стиль, шрифт и иконку ко всем окнам."""
+    app.setFont(QFont('Calibri'))
+    app.setWindowIcon(QIcon(str(RESOURCES / 'icon.ico')))
+    app.setStyleSheet(STYLE)
+
+
+def load_product_image(image_name, resources=RESOURCES):
+    """Загрузить фотографию или вернуть готовую заглушку."""
+    if image_name and image_name == Path(image_name).name:
+        photo = resources / 'Images' / image_name
+        if photo.is_file():
+            pixmap = QPixmap(str(photo))
+            if not pixmap.isNull():
+                return pixmap, False
+    LOGGER.warning('Фото недоступно (%s). Используется picture.png.', image_name or 'NULL')
+    return QPixmap(str(resources / 'picture.png')), True
+
+
+class ProductCard(QFrame):
+    def __init__(self):
+        """Подготовить плавное изменение цвета рамки карточки."""
+        super().__init__()
+        self.border_color = QColor(CARD_BORDER)
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(HOVER_DURATION_MS)
+        self.animation.valueChanged.connect(self.update_border)
+
+    def update_border(self, color):
+        """Обновить цвет рамки на текущем шаге анимации."""
+        self.border_color = color
+        self.setStyleSheet(f'QFrame#card {{ border-color: {color.name()}; }}')
+
+    def animate_border(self, target):
+        """Запустить переход от текущего цвета рамки к целевому."""
+        self.animation.stop()
+        self.animation.setStartValue(self.border_color)
+        self.animation.setEndValue(QColor(target))
+        self.animation.start()
+
+    def enterEvent(self, event):
+        """Запустить подсветку рамки при наведении мыши."""
+        self.animate_border(HOVER_BORDER)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        """Вернуть обычную рамку после ухода указателя."""
+        self.animate_border(CARD_BORDER)
+        super().leaveEvent(event)
+
+
+def create_card(product, *, highlight_price=False, training_price=None, stock_lesson=False, order=None):
+    """Отрисовать карточку и состояние доступности конкретной модели."""
+    card = ProductCard()
+    card.setObjectName('card')
+    sold_out = product.quantity == 0
+    card.setProperty('lessonOutOfStock', stock_lesson and sold_out)
+    card.setProperty('lowStock', not stock_lesson and product.quantity <= LOW_STOCK_LIMIT)
+    layout = QHBoxLayout(card)
+    layout.setContentsMargins(12, 9, 12, 9)
+
+    image = QLabel(alignment=ALIGN_CENTER)
+    image.setFixedSize(100, 100)
+    pixmap, fallback = load_product_image(product.image_name)
+    if pixmap.isNull():
+        image.setText('Фото недоступно')
+    else:
+        image.setPixmap(pixmap.scaled(100, 100, Qt.AspectRatioMode.KeepAspectRatio,
+                                      Qt.TransformationMode.SmoothTransformation))
+    image.setToolTip('Заглушка picture.png' if fallback else product.image_name)
+    image.setProperty('fallback', fallback)
+    layout.addWidget(image)
+
+    details = QVBoxLayout()
+    title = QLabel(f'{product.manufacturer} | {product.name}')
+    title.setObjectName('productName')
+    details.addWidget(title)
+    details.addWidget(QLabel(f'Категория\u00a0{product.category}'))
+    composition = QLabel(f'Состав\u00a0{product.composition}')
+    composition.setWordWrap(True)
+    details.addWidget(composition)
+    details.addWidget(QLabel('Нет в наличии' if sold_out else f'В наличии\u00a0{product.quantity} шт.'))
+    layout.addLayout(details, 1)
+
+    prices = QVBoxLayout()
+    prices.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    # В учебном режиме отсутствие товара всегда важнее зелёной цены.
+    add_price_labels(prices, product, highlight_price, training_price, stock_lesson and sold_out)
+    if order is not None:
+        order_button = QPushButton('Оформить заказ')
+        order_button.setProperty('primary', True)
+        order_button.setObjectName('productOrder')
+        order_button.setEnabled(not sold_out)
+        order_button.clicked.connect(lambda: order(product))
+        prices.addWidget(order_button)
+    layout.addLayout(prices)
+    return card
+
+
+def add_price_labels(layout, product, highlight_price=False, training_price=None, stock_priority=False):
+    """Показать базовую и итоговую стоимость с учётом правила скидки."""
+    old_label = QLabel()
+    old_label.setObjectName('oldPrice')
+    old_label.setStyleSheet('color: #C62828;')
+    old_label.hide()
+    layout.addWidget(old_label)
+
+    final_label = QLabel('Цена уточняется')
+    final_label.setObjectName('price')
+    final_label.setStyleSheet('color: black; font-weight: bold;')
+    layout.addWidget(final_label)
+    if product.base_price is None:
+        return
+
+    # Скидка действует только для моделей без заказов за предыдущий календарный месяц.
+    percent = DISCOUNT_PERCENT if product.recent_orders == 0 else 0
+    final_price = training_price if training_price is not None else calculate_price(product.base_price, percent)
+    discount = calculate_discount(product.base_price, final_price)
+    color = None if stock_priority else discount_color(discount)
+    final_label.setText(f'{final_price:.2f} ₽')
+    if highlight_price and color:
+        final_label.setStyleSheet(f'color: {color}; font-weight: bold;')
+    if discount > 0:
+        old_label.setText(f'<s>{product.base_price:.2f} ₽</s>')
+        old_label.show()
+        badge = QLabel(f'−{discount.quantize(PRICE_PRECISION).normalize():f}%')
+        badge.setObjectName('discount')
+        badge.setStyleSheet(f'color: {color or "#175150"}; font-weight: bold;')
+        layout.addWidget(badge)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, db, role_id=None, *, full_name=None, role_name=None, category=None,
+                 product_ids=(), highlight_price=False, stock_lesson=False):
+        """Построить каталог для заданной роли и режима."""
+        super().__init__()
+        self.db = db
+        self.role_id = role_id
+        self.full_name = full_name
+        self.role_name = role_name or 'Гость'
+        self.highlight_price = highlight_price
+        self.stock_lesson = stock_lesson
+        self.product_ids = set(product_ids)
+        self.products = None
+        self.login_window = None
+        self.setWindowTitle('Мир рыбалки — Каталог')
+        self.setWindowIcon(QIcon(str(RESOURCES / 'icon.ico')))
+        self.resize(960, 680)
+        self.setStyleSheet(STYLE)
+
+        self.setup_ui(category)
+        self.setup_role_interface()
+
+    def setup_ui(self, category=None):
+        """Собрать шапку, переключатели каталога и область карточек."""
+        self.panel = QWidget()
+        self.panel.setObjectName('catalog')
+        outer = QVBoxLayout(self.panel)
+        outer.setContentsMargins(22, 16, 22, 16)
+        header_widget = QWidget()
+        header_widget.setObjectName('catalog_header')
+        header = QHBoxLayout(header_widget)
+        logo = QLabel()
+        logo.setObjectName('catalog_logo')
+        logo.setPixmap(QPixmap(str(RESOURCES / 'logo.png')).scaledToWidth(174, Qt.TransformationMode.SmoothTransformation))
+        header.addWidget(logo)
+        header.addStretch()
+        profile_icon = QLabel()
+        profile_icon.setPixmap(self.style().standardIcon(QStyle.StandardPixmap.SP_DirHomeIcon).pixmap(20, 20))
+        header.addWidget(profile_icon)
+        self.profile_label = QLabel(f'{self.full_name} ({self.role_name})' if self.full_name else 'Гость')
+        self.profile_label.setObjectName('profile')
+        self.profile_label.setStyleSheet('font-weight: bold; font-size: 14px;')
+        header.addWidget(self.profile_label)
+        self.logout_button = QPushButton('Выход')
+        self.logout_button.clicked.connect(self.logout)
+        header.addWidget(self.logout_button)
+        outer.addWidget(header_widget)
+
+        role_actions = QHBoxLayout()
+        self.order_button = QPushButton('Оформить заказ')
+        self.order_button.setProperty('primary', True)
+        self.order_button.clicked.connect(self.show_customer_action)
+        self.manager_button = QPushButton('Заказы (менеджер)')
+        self.manager_button.clicked.connect(self.show_orders)
+        self.admin_button = QPushButton('Админ-панель')
+        self.admin_button.clicked.connect(self.show_admin)
+        for button in (self.order_button, self.manager_button, self.admin_button):
+            role_actions.addWidget(button)
+        role_actions.addStretch()
+        outer.addLayout(role_actions)
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel('Категория'))
+        self.categories = QComboBox()
+        self.categories.addItem('Все категории', None)
+        for name in self.db.get_categories():
+            self.categories.addItem(name, name)
+        controls.addWidget(self.categories)
+        self.manufacturers = QComboBox()
+        self.manufacturers.addItem('Все производители', None)
+        for name in self.db.get_manufacturers():
+            self.manufacturers.addItem(name, name)
+        controls.addWidget(self.manufacturers)
+        controls.addWidget(QLabel('Сортировка'))
+        self.sort = QComboBox()
+        self.sort.addItems(['По каталогу', 'Цена по возрастанию', 'Цена по убыванию', 'По наименованию'])
+        controls.addWidget(self.sort)
+        self.count = QLabel()
+        controls.addWidget(self.count)
+        outer.addLayout(controls)
+        self.search_input = QLineEdit()
+        self.search_input.setObjectName('search_input')
+        self.search_input.setPlaceholderText('Поиск по названию или описанию')
+        outer.addWidget(self.search_input)
+        self.catalog_status = QLabel()
+        self.catalog_status.setObjectName('catalog_status')
+        self.catalog_status.setWordWrap(True)
+        self.catalog_status.hide()
+        outer.addWidget(self.catalog_status)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        outer.addWidget(self.scroll, 1)
+        self.setCentralWidget(self.panel)
+
+        if category:
+            index = self.categories.findData(category)
+            if index >= 0:
+                self.categories.setCurrentIndex(index)
+        self.categories.currentIndexChanged.connect(self.load_products)
+        self.manufacturers.currentIndexChanged.connect(self.load_products)
+        self.sort.currentIndexChanged.connect(self.load_products)
+        self.search_input.textChanged.connect(self.load_products)
+        self.load_products()
+
+    def setup_role_interface(self):
+        """Открыть доступ только к действиям текущей роли пользователя."""
+        # У гостя роль не задана. Он может пользоваться только каталогом.
+        permissions = (
+            (self.order_button, self.role_id == 3),
+            (self.manager_button, self.role_id in (1, 2)),
+            (self.admin_button, self.role_id == 1),
+        )
+        for button, allowed in permissions:
+            button.setVisible(allowed)
+            button.setEnabled(allowed)
+
+    def show_customer_action(self):
+        """Открыть учебный вход в оформление заказа покупателя."""
+        if self.role_id == 3:
+            QMessageBox.information(self, 'Оформление заказа', 'Точка входа покупателя в модуль оформления.')
+
+    def order_product(self, product):
+        """Открыть учебное действие только для доступной модели."""
+        if self.role_id == 3 and product.quantity > 0:
+            QMessageBox.information(self, 'Оформление заказа', f'{product.name} · доступно {product.quantity} шт.')
+
+    def show_orders(self):
+        """Показать учебный результат запроса заказов для сотрудника."""
+        if self.role_id in (1, 2):
+            count = self.db.execute_query('SELECT count(*) FROM public.orders')[0][0]
+            QMessageBox.information(self, 'Заказы', f'Заказов в учебной базе: {count}.')
+
+    def show_admin(self):
+        """Показать результат проверки справочника ролей администратору."""
+        if self.role_id == 1:
+            count = self.db.execute_query('SELECT count(*) FROM public.roles')[0][0]
+            QMessageBox.information(self, 'Админ-панель', f'Ролей в учебной базе: {count}.')
+
+    def logout(self):
+        """Вернуть пользователя к форме входа после подтверждения."""
+        answer = QMessageBox.question(self, 'Выход', 'Вернуться к окну входа?',
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            from .login_window import LoginWindow
+            self.login_window = LoginWindow(self.db, stock_lesson=self.stock_lesson)
+            self.login_window.show()
+            self.close()
+
+    def load_products(self):
+        """Перестроить каталог после любого изменения фильтров или поиска."""
+        try:
+            products = self.db.get_products(
+                category=self.categories.currentData(), manufacturer=self.manufacturers.currentData(),
+                search=self.search_input.text(), sort=self.sort.currentIndex(),
+            )
+        except (DatabaseUnavailable, psycopg.Error) as error:
+            if self.products is None:
+                raise
+            LOGGER.warning('Не удалось обновить каталог (%s).', type(error).__name__)
+            self.catalog_status.setText('Каталог временно недоступен. Показаны предыдущие результаты.')
+            self.catalog_status.show()
+            return
+        self.catalog_status.hide()
+        self.products = [p for p in products if not self.product_ids or p.product_id in self.product_ids]
+        content = QWidget()
+        content.setObjectName('catalogContents')
+        layout = QVBoxLayout(content)
+        for product in self.products:
+            layout.addWidget(create_card(
+                product, highlight_price=self.highlight_price, stock_lesson=self.stock_lesson,
+                order=self.order_product if self.role_id == 3 else None,
+            ))
+        layout.addStretch()
+        self.scroll.setWidget(content)
+        self.count.setText(f'Товаров: {len(self.products)}')
+
+
+class ConnectionWindow(QMainWindow):
+    def __init__(self, db):
+        """Показать статус подключения и число записей каталога."""
+        super().__init__()
+        self.db = db
+        self.setWindowTitle('Мир рыбалки — PostgreSQL')
+        self.setWindowIcon(QIcon(str(RESOURCES / 'icon.ico')))
+        self.resize(680, 430)
+        panel = QWidget()
+        panel.setObjectName('overview')
+        self.setStyleSheet(STYLE)
+        body = QVBoxLayout(panel)
+        body.addStretch()
+        logo = QLabel(alignment=ALIGN_CENTER)
+        logo.setPixmap(QPixmap(str(RESOURCES / 'logo.png')).scaledToWidth(350))
+        body.addWidget(logo)
+        heading = QLabel('Проверка соединения PostgreSQL', alignment=ALIGN_CENTER)
+        heading.setObjectName('heading')
+        body.addWidget(heading)
+        count = db.execute_query('SELECT count(*) FROM public.products')[0][0]
+        body.addWidget(QLabel(f'Пул 1–5 соединений · Получено моделей: {count}', alignment=ALIGN_CENTER))
+        body.addStretch()
+        self.setCentralWidget(panel)
+
+    def closeEvent(self, event):
+        """Освободить пул учебной демонстрации подключения."""
+        self.db.close_all()
+        event.accept()

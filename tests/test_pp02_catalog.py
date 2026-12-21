@@ -1,0 +1,71 @@
+"""Проверки каталога на отдельной учебной базе варианта 15."""
+from decimal import Decimal
+import os
+
+import psycopg
+import pytest
+from PySide6.QtWidgets import QApplication, QLabel
+
+from src.database import CATALOG_SQL, Database, Product
+from src.discount import calculate_price
+from src.main_window import configure_application, create_card
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("PP02_TEST_DB") != "1", reason="Укажите выделенную БД и PP02_TEST_DB=1"
+)
+
+
+@pytest.mark.parametrize("day, status, expected", [
+    ("-1 month", "new", 1),
+    ("-1 day", "completed", 1),
+    ("0 days", "new", 0),
+    ("-1 month -1 day", "new", 0),
+    ("-1 day", "cancelled", 0),
+])
+def test_previous_month(day, status, expected):
+    """Заказ любой модификации влияет на всю модель, но не на базовую цену."""
+    with psycopg.connect() as conn, conn.transaction(force_rollback=True):
+        with conn.cursor() as cur:
+            cur.execute("UPDATE orders SET status='cancelled'")
+            cur.execute("""
+                INSERT INTO orders (user_id, order_date, status)
+                VALUES (4, date_trunc('month', CURRENT_DATE) + %s::interval, %s)
+                RETURNING order_id
+            """, (day, status))
+            order = cur.fetchone()[0]
+            cur.execute("""
+                INSERT INTO order_items (order_id, stock_item_id, quantity, unit_price)
+                SELECT %s, stock_item_id, 1, current_price FROM stock_items
+                WHERE product_id=1 AND variant_id IN (2, 3)
+            """, (order,))
+            assert cur.rowcount == 2
+            cur.execute(CATALOG_SQL, dict(category=None, manufacturer=None, pattern="%",
+                                          sort=0, discount=25))
+            model = Product(*cur.fetchone())
+            assert model.product_id == 1
+            assert model.recent_orders == expected
+            assert calculate_price(model.base_price, 0 if expected else 25) == (
+                Decimal("1990.00") if expected else Decimal("1492.50")
+            )
+            assert model.base_price == Decimal("1990.00")
+
+
+def test_catalog_cards():
+    app = QApplication.instance() or QApplication([])
+    configure_application(app)
+    db = Database()
+    try:
+        assert db.find_profile('test_user_04').role_id == 3
+        assert db.find_profile('unknown') is None
+        products = db.get_products()
+        assert len(products) == 31
+        assert calculate_price('10.02', 25) == Decimal('7.52')
+        for model, stock in zip(products[-4:], (4, 3, 2, 0), strict=True):
+            assert model.quantity == stock
+            card = create_card(model)
+            assert card.property('lowStock') == (stock <= 3)
+            image = next(x for x in card.findChildren(QLabel) if x.property('fallback') is not None)
+            assert image.property('fallback') == (model.product_id == 31)
+            assert not image.pixmap().isNull()
+    finally:
+        db.close_all()
