@@ -18,3 +18,13 @@ __pycache__/
 build/
 dist/
 FishingWorld.spec
+
+# Локальная среда разработки и временные базы
+venv/
+.vscode/
+.idea/
+*.db
+*.sqlite*
+*.bak
+*.tmp
+Thumbs.db
