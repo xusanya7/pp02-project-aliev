@@ -1,0 +1,76 @@
+"""Вход в локальную учебную базу варианта 15."""
+import os
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
+
+from src.database import Database
+from src.login_window import LoginWindow
+
+
+@pytest.fixture
+def dialog(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    db = Database()
+    form = LoginWindow(db)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: pytest.fail(args[-1]))
+    form.show()
+    yield form
+    if form.main_window is not None:
+        form.main_window.close()
+    form.close()
+    app.processEvents()
+    db.close_all()
+
+
+def button(dialog, caption):
+    return next(b for b in dialog.findChildren(QPushButton) if b.text() == caption)
+
+
+@pytest.mark.parametrize("action", ["close", "escape", "cancel"])
+def test_cancel(dialog, action):
+    if action == "escape":
+        QTest.keyClick(dialog, Qt.Key_Escape)
+    elif action == "cancel":
+        button(dialog, "Отмена").click()
+    else:
+        dialog.close()
+    assert dialog.result() == QDialog.Rejected
+    assert not dialog.isVisible() and dialog.main_window is None
+
+
+requires_db = pytest.mark.skipif(
+    os.getenv("PP02_TEST_DB") != "1", reason="Нужна учебная база варианта 15"
+)
+
+
+@requires_db
+@pytest.mark.parametrize("login, role", [(1, 1), (2, 2), (4, 3)])
+def test_profile(dialog, login, role):
+    dialog.login_input.setText(f" test_user_{login:02} ")
+    dialog.login_button.click()
+    assert dialog.result() == QDialog.Accepted
+    assert dialog.main_window.isVisible()
+    assert (dialog.main_window.user_id, dialog.main_window.role_id) == (login, role)
+
+
+@requires_db
+@pytest.mark.parametrize("login, message", [
+    ("   ", "Введите логин"), ("unknown_user", "Пользователь не найден"),
+])
+def test_warning(dialog, monkeypatch, login, message):
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: warnings.append(text))
+    dialog.login_input.setText(login)
+    QTest.keyClick(dialog.login_input, Qt.Key_Return)
+    assert warnings == [message]
+    assert dialog.isVisible() and dialog.main_window is None
+
+
+@requires_db
+def test_guest(dialog):
+    button(dialog, "Гость").click()
+    assert dialog.main_window.isVisible()
+    assert dialog.main_window.user_id is None and dialog.main_window.role_id is None

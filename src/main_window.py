@@ -179,11 +179,12 @@ def add_price_labels(layout, product, highlight_price=False, training_price=None
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, db, role_id=None, *, full_name=None, role_name=None, category=None,
+    def __init__(self, db, role_id=None, *, user_id=None, full_name=None, role_name=None, category=None,
                  product_ids=(), highlight_price=False, stock_lesson=False):
         """Построить каталог для заданной роли и режима."""
         super().__init__()
         self.db = db
+        self.user_id = user_id
         self.role_id = role_id
         self.full_name = full_name
         self.role_name = role_name or 'Гость'
