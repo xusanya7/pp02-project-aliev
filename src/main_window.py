@@ -58,7 +58,8 @@ def load_product_image(image_name, resources=RESOURCES):
             pixmap = QPixmap(str(photo))
             if not pixmap.isNull():
                 return pixmap, False
-    LOGGER.warning('Фото недоступно (%s). Используется picture.png.', image_name or 'NULL')
+    if image_name:
+        LOGGER.warning('Фото недоступно (%s). Используется picture.png.', image_name)
     return QPixmap(str(resources / 'picture.png')), True
 
 
@@ -121,10 +122,12 @@ def create_card(product, *, highlight_price=False, training_price=None, stock_le
     title.setObjectName('productName')
     details.addWidget(title)
     details.addWidget(QLabel(f'Категория\u00a0{product.category}'))
+    stock = QLabel('Нет в наличии (0 шт.)' if sold_out else f'В наличии\u00a0{product.quantity} шт.')
+    stock.setObjectName('totalStock')
+    details.addWidget(stock)
     composition = QLabel(f'Состав\u00a0{product.composition}')
     composition.setWordWrap(True)
     details.addWidget(composition)
-    details.addWidget(QLabel('Нет в наличии' if sold_out else f'В наличии\u00a0{product.quantity} шт.'))
     layout.addLayout(details, 1)
 
     prices = QVBoxLayout()
@@ -160,7 +163,8 @@ def add_price_labels(layout, product, highlight_price=False, training_price=None
     # Скидка действует только для моделей без заказов за предыдущий календарный месяц.
     percent = DISCOUNT_PERCENT if product.recent_orders == 0 else 0
     final_price = training_price if training_price is not None else calculate_price(product.base_price, percent)
-    discount = calculate_discount(product.base_price, final_price)
+    # Округление до копеек не должно менять процент на ценнике.
+    discount = Decimal(percent) if training_price is None else calculate_discount(product.base_price, final_price)
     color = None if stock_priority else discount_color(discount)
     final_label.setText(f'{final_price:.2f} ₽')
     if highlight_price and color:

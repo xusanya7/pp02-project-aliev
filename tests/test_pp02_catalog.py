@@ -59,13 +59,33 @@ def test_catalog_cards():
         assert db.find_profile('unknown') is None
         products = db.get_products()
         assert len(products) == 31
+        quantities = dict(db.execute_query(
+            "SELECT product_id, sum(available_quantity) FROM stock_items GROUP BY product_id"
+        ))
+        assert {p.product_id: p.quantity for p in products} == quantities
         assert calculate_price('10.02', 25) == Decimal('7.52')
         for model, stock in zip(products[-4:], (4, 3, 2, 0), strict=True):
             assert model.quantity == stock
             card = create_card(model)
+            assert str(stock) in card.findChild(QLabel, 'totalStock').text()
+            card.resize(880, 128)
+            card.ensurePolished()
+            bg = card.grab().toImage().pixelColor(8, 8).name()
+            assert bg == ('#ff8080' if stock <= 3 else '#ffffff')
             assert card.property('lowStock') == (stock <= 3)
             image = next(x for x in card.findChildren(QLabel) if x.property('fallback') is not None)
             assert image.property('fallback') == (model.product_id == 31)
             assert not image.pixmap().isNull()
     finally:
         db.close_all()
+
+def test_rounding_preserves_discount_label():
+    app = QApplication.instance() or QApplication([])
+    configure_application(app)
+    model = Product(1, 'Поплавок', 'Снасти', 'Клёв', 'Пластик', Decimal('10.02'), None, 4, 0)
+    card = create_card(model)
+    assert card.findChild(QLabel, 'discount').text() == '−25%'
+    assert card.findChild(QLabel, 'price').text() == '7.52 ₽'
+    regular = create_card(model._replace(recent_orders=1))
+    assert regular.findChild(QLabel, 'discount') is None
+    assert regular.findChild(QLabel, 'price').text() == '10.02 ₽'
