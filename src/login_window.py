@@ -51,13 +51,13 @@ class LoginWindow(QDialog):
         """Проверить логин и открыть каталог с найденным профилем."""
         login = self.login_input.text().strip()
         if not login:
-            QMessageBox.warning(self, 'Ошибка', 'Введите логин')
+            QMessageBox.critical(self, 'Ошибка', 'Введите логин')
             self.login_input.setFocus()
             return
         try:
             result = self.db.find_profile(login)
             if result is None:
-                QMessageBox.warning(self, 'Ошибка', 'Пользователь не найден')
+                QMessageBox.critical(self, 'Ошибка', 'Пользователь не найден')
                 self.login_input.setFocus()
                 self.login_input.selectAll()
                 return
@@ -73,6 +73,7 @@ class LoginWindow(QDialog):
         self.role_id = result.role_id
         self.full_name = result.full_name
         self.main_window = window
+        QMessageBox.information(self, 'Информация', f'Добро пожаловать, {self.full_name}!')
         window.show()
         self.accept()
 

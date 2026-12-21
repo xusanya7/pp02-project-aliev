@@ -3,7 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import psycopg
-from PySide6.QtCore import Qt, QVariantAnimation
+from PySide6.QtCore import QLibraryInfo, Qt, QTranslator, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
@@ -48,6 +48,9 @@ QComboBox QAbstractItemView { color: #141c1f; background: white; selection-backg
 
 def configure_application(app):
     """Применить общий стиль, шрифт и иконку ко всем окнам."""
+    translator = QTranslator(app)
+    if translator.load('qtbase_ru', QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(translator)
     app.setFont(QFont('Calibri'))
     app.setWindowIcon(QIcon(str(RESOURCES / 'icon.ico')))
     app.setStyleSheet(STYLE)
@@ -235,6 +238,9 @@ class MainWindow(QMainWindow):
         self.profile_label.setObjectName('profile')
         self.profile_label.setStyleSheet('font-weight: bold; font-size: 14px;')
         header.addWidget(self.profile_label)
+        self.switch_button = QPushButton('Сменить пользователя')
+        self.switch_button.clicked.connect(self.switch_user)
+        header.addWidget(self.switch_button)
         self.logout_button = QPushButton('Выход')
         self.logout_button.clicked.connect(self.logout)
         header.addWidget(self.logout_button)
@@ -441,15 +447,18 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, 'Админ-панель', f'Ролей в учебной базе: {count}.')
 
     def logout(self):
-        """Вернуть пользователя к форме входа после подтверждения."""
-        answer = QMessageBox.question(self, 'Выход', 'Вернуться к окну входа?',
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                      QMessageBox.StandardButton.No)
-        if answer == QMessageBox.StandardButton.Yes:
-            from .login_window import LoginWindow
-            self.login_window = LoginWindow(self.db, stock_lesson=self.stock_lesson)
-            self.login_window.show()
+        reply = QMessageBox.warning(
+            self, 'Предупреждение', 'Вы уверены, что хотите выйти?',
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if reply == QMessageBox.Yes:
             self.close()
+
+    def switch_user(self):
+        from .login_window import LoginWindow
+        self.login_window = LoginWindow(self.db, stock_lesson=self.stock_lesson)
+        self.login_window.show()
+        self.close()
 
     def load_products(self):
         """Перестроить каталог после любого изменения фильтров или поиска."""

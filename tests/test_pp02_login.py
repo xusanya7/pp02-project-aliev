@@ -16,6 +16,7 @@ def dialog(monkeypatch):
     db = Database()
     form = LoginWindow(db)
     monkeypatch.setattr(QMessageBox, "critical", lambda *args: pytest.fail(args[-1]))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.Ok)
     form.show()
     yield form
     if form.main_window is not None:
@@ -63,12 +64,12 @@ def test_profile(dialog, login, role):
 @pytest.mark.parametrize("login, message", [
     ("   ", "Введите логин"), ("unknown_user", "Пользователь не найден"),
 ])
-def test_warning(dialog, monkeypatch, login, message):
-    warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: warnings.append(text))
+def test_login_error(dialog, monkeypatch, login, message):
+    errors = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: errors.append(text))
     dialog.login_input.setText(login)
     QTest.keyClick(dialog.login_input, Qt.Key_Return)
-    assert warnings == [message]
+    assert errors == [message]
     assert dialog.isVisible() and dialog.main_window is None
 
 
@@ -124,3 +125,43 @@ def test_guest_navigation(dialog):
     window.show_orders()
     window.switch_page(2)
     assert window.stacked_widget.currentIndex() == 1
+
+
+@requires_db
+def test_greeting_before_accept(dialog, monkeypatch):
+    notices = []
+
+    def record(parent, title, text):
+        notices.append((parent.isVisible(), title, text))
+
+    monkeypatch.setattr(QMessageBox, "information", record)
+    dialog.login_input.setText("test_user_04")
+    dialog.login_button.click()
+    assert notices == [(True, "Информация", "Добро пожаловать, Тестовый Пользователь 4!")]
+    assert not dialog.isVisible()
+
+
+@requires_db
+@pytest.mark.parametrize("reply", [QMessageBox.Yes, QMessageBox.No])
+def test_exit_confirmation(dialog, monkeypatch, reply):
+    button(dialog, "Гость").click()
+    window = dialog.main_window
+
+    def confirm(parent, title, text, buttons, default):
+        assert title == "Предупреждение" and text == "Вы уверены, что хотите выйти?"
+        assert buttons == QMessageBox.Yes | QMessageBox.No and default == QMessageBox.No
+        return reply
+
+    monkeypatch.setattr(QMessageBox, "warning", confirm)
+    window.logout_button.click()
+    assert window.isVisible() == (reply == QMessageBox.No)
+    assert window.login_window is None
+
+
+@requires_db
+def test_switch_user(dialog):
+    button(dialog, "Гость").click()
+    window = dialog.main_window
+    window.switch_button.click()
+    assert not window.isVisible() and window.login_window.isVisible()
+    window.login_window.reject()
