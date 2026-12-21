@@ -85,3 +85,42 @@ def test_guest(dialog):
 def test_full_name(middle, expected):
     profile = UserProfile(1, 3, " Пример ", "Анна", middle, "Клиент")
     assert profile.full_name == expected
+
+@requires_db
+def test_page_sequence(dialog, monkeypatch):
+    dialog.login_input.setText("test_user_02")
+    dialog.login_button.click()
+    window = dialog.main_window
+    stack = window.stacked_widget
+    assert stack.count() == 3 and stack.currentIndex() == 0
+    window.go_back()
+    assert stack.currentIndex() == 0 and not window.back_button.isEnabled()
+    window.search_input.setText("Берег")
+    window.scroll.widget().findChild(QPushButton, "details").click()
+    assert stack.currentIndex() == 1 and window.windowTitle().endswith("Карточка товара")
+    table = window.stock_table
+    assert sum(int(table.item(i, 1).text()) for i in range(table.rowCount())) == window.products[0].quantity
+    window.all_orders.click()
+    assert stack.currentIndex() == 2 and window.windowTitle().endswith("Заказы")
+    assert window.orders_table.rowCount() == window.db.execute_query("SELECT count(*) FROM orders")[0][0]
+    window.back_button.click()
+    assert stack.currentIndex() == 1 and window.page_title.text() == "Карточка товара"
+    from unittest.mock import Mock
+    reload_products = Mock(wraps=window.db.get_products)
+    monkeypatch.setattr(window.db, "get_products", reload_products)
+    window.back_button.click()
+    reload_products.assert_called_once()
+    assert reload_products.call_args.kwargs["search"] == "Берег"
+    assert stack.currentIndex() == 0 and window.windowTitle().endswith("Каталог")
+    assert window.search_input.text() == "Берег"
+
+
+@requires_db
+def test_guest_navigation(dialog):
+    button(dialog, "Гость").click()
+    window = dialog.main_window
+    window.show_product(window.products[0])
+    assert not window.all_orders.isVisible()
+    window.show_orders()
+    window.switch_page(2)
+    assert window.stacked_widget.currentIndex() == 1

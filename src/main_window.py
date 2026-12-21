@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
-    QScrollArea, QVBoxLayout, QWidget,
+    QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
 from .database import DatabaseUnavailable
@@ -26,6 +26,9 @@ STYLE = """
 QMainWindow, QScrollArea, QWidget#catalog, QWidget#catalogContents, QWidget#overview, QWidget#loginWindow, QDialog { background: #FFFFFF; color: #000000; }
 QWidget#catalog_header { background: #D2F6E7; border-radius: 6px; }
 QLabel { color: #000000; font: 14px Calibri; }
+QTableWidget { color: #141c1f; background: white; alternate-background-color: #edf9f5;
+               gridline-color: #c4dfda; selection-background-color: #a7dfd7; selection-color: black; }
+QHeaderView::section { color: #123936; background: #d2f6e7; padding: 6px; border: 0; }
 QLabel#heading { font-size: 24px; font-weight: bold; }
 QLabel#productName, QLabel#price { font-weight: bold; font-size: 17px; }
 QLabel#discount { color: #175150; }
@@ -95,7 +98,7 @@ class ProductCard(QFrame):
         super().leaveEvent(event)
 
 
-def create_card(product, *, highlight_price=False, training_price=None, stock_lesson=False, order=None):
+def create_card(product, *, highlight_price=False, training_price=None, stock_lesson=False, order=None, details_action=None):
     """Отрисовать карточку и состояние доступности конкретной модели."""
     card = ProductCard()
     card.setObjectName('card')
@@ -134,6 +137,11 @@ def create_card(product, *, highlight_price=False, training_price=None, stock_le
     prices.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     # В учебном режиме отсутствие товара всегда важнее зелёной цены.
     add_price_labels(prices, product, highlight_price, training_price, stock_lesson and sold_out)
+    if details_action is not None:
+        more = QPushButton('Подробнее')
+        more.setObjectName('details')
+        more.clicked.connect(lambda: details_action(product))
+        prices.addWidget(more)
     if order is not None:
         order_button = QPushButton('Оформить заказ')
         order_button.setProperty('primary', True)
@@ -221,6 +229,8 @@ class MainWindow(QMainWindow):
         self.profile_label = QLabel(f'{self.full_name} ({self.role_name})' if self.full_name else 'Гость')
         self.profile_label.setTextFormat(Qt.TextFormat.PlainText)
         self.profile_label.setWordWrap(True)
+        self.profile_label.setMinimumWidth(min(440, self.profile_label.fontMetrics().horizontalAdvance(
+            self.profile_label.text()) + 20))
         self.profile_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.profile_label.setObjectName('profile')
         self.profile_label.setStyleSheet('font-weight: bold; font-size: 14px;')
@@ -230,6 +240,30 @@ class MainWindow(QMainWindow):
         header.addWidget(self.logout_button)
         outer.addWidget(header_widget)
 
+        navigation = QHBoxLayout()
+        self.back_button = QPushButton('Назад')
+        self.back_button.clicked.connect(self.go_back)
+        navigation.addWidget(self.back_button)
+        self.page_title = QLabel()
+        self.page_title.setObjectName('heading')
+        navigation.addWidget(self.page_title)
+        navigation.addStretch()
+        outer.addLayout(navigation)
+
+        self.stacked_widget = QStackedWidget()
+        self.catalog_page = QWidget()
+        self.product_page = QWidget()
+        self.orders_page = QWidget()
+        for page in (self.catalog_page, self.product_page, self.orders_page):
+            self.stacked_widget.addWidget(page)
+        outer.addWidget(self.stacked_widget, 1)
+        self.setup_pages()
+        self.stacked_widget.currentChanged.connect(self.update_title)
+        self.stacked_widget.setCurrentIndex(0)
+        self.update_title(0)
+
+        catalog = QVBoxLayout(self.catalog_page)
+        catalog.setContentsMargins(0, 0, 0, 0)
         role_actions = QHBoxLayout()
         self.order_button = QPushButton('Оформить заказ')
         self.order_button.setProperty('primary', True)
@@ -241,7 +275,7 @@ class MainWindow(QMainWindow):
         for button in (self.order_button, self.manager_button, self.admin_button):
             role_actions.addWidget(button)
         role_actions.addStretch()
-        outer.addLayout(role_actions)
+        catalog.addLayout(role_actions)
         controls = QHBoxLayout()
         controls.addWidget(QLabel('Категория'))
         self.categories = QComboBox()
@@ -260,19 +294,19 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.sort)
         self.count = QLabel()
         controls.addWidget(self.count)
-        outer.addLayout(controls)
+        catalog.addLayout(controls)
         self.search_input = QLineEdit()
         self.search_input.setObjectName('search_input')
         self.search_input.setPlaceholderText('Поиск по названию или описанию')
-        outer.addWidget(self.search_input)
+        catalog.addWidget(self.search_input)
         self.catalog_status = QLabel()
         self.catalog_status.setObjectName('catalog_status')
         self.catalog_status.setWordWrap(True)
         self.catalog_status.hide()
-        outer.addWidget(self.catalog_status)
+        catalog.addWidget(self.catalog_status)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        outer.addWidget(self.scroll, 1)
+        catalog.addWidget(self.scroll, 1)
         self.setCentralWidget(self.panel)
 
         if category:
@@ -307,11 +341,98 @@ class MainWindow(QMainWindow):
         if self.role_id == 3 and product.quantity > 0:
             QMessageBox.information(self, 'Оформление заказа', f'{product.name} · доступно {product.quantity} шт.')
 
+    @staticmethod
+    def read_only_table(headers):
+        table = QTableWidget(0, len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.verticalHeader().hide()
+        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        table.setAlternatingRowColors(True)
+        return table
+
+    def setup_pages(self):
+        details = QVBoxLayout(self.product_page)
+        self.detail_area = QScrollArea()
+        self.detail_area.setWidgetResizable(True)
+        self.detail_area.setFixedHeight(172)
+        self.detail_area.setWidget(QLabel('Выберите товар в каталоге.', alignment=ALIGN_CENTER))
+        details.addWidget(self.detail_area)
+        self.stock_table = self.read_only_table(['Вариант товара', 'Остаток, шт.'])
+        details.addWidget(self.stock_table, 1)
+        self.all_orders = QPushButton('Все заказы')
+        self.all_orders.clicked.connect(self.show_orders)
+        self.all_orders.setVisible(self.role_id in (1, 2))
+        details.addWidget(self.all_orders)
+
+        orders = QVBoxLayout(self.orders_page)
+        self.orders_table = self.read_only_table(['Заказ', 'Дата', 'Статус'])
+        orders.addWidget(self.orders_table)
+
+    def update_title(self, index):
+        title = ('Каталог', 'Карточка товара', 'Заказы')[index]
+        self.setWindowTitle(f'Мир рыбалки — {title}')
+        self.page_title.setText(title)
+        self.back_button.setEnabled(index > 0)
+
+    def switch_page(self, index):
+        if index == 2 and self.role_id not in (1, 2):
+            return
+        if 0 <= index < self.stacked_widget.count():
+            self.stacked_widget.setCurrentIndex(index)
+            if index == 0:
+                self.refresh_catalog()
+
+    def refresh_catalog(self):
+        """Перечитать остатки, сохранив введённый запрос и фильтры."""
+        self.load_products()
+
+    def go_back(self):
+        current_index = self.stacked_widget.currentIndex()
+        if current_index > 0:
+            self.switch_page(current_index - 1)
+
+    def show_product(self, product):
+        try:
+            rows = self.db.execute_query(
+                'SELECT v.variant_name, s.available_quantity FROM public.stock_items s '
+                'JOIN public.variants v USING (variant_id) WHERE s.product_id = %s ORDER BY v.variant_id',
+                (product.product_id,),
+            )
+        except (DatabaseUnavailable, psycopg.Error):
+            QMessageBox.warning(self, 'Карточка товара', 'Не удалось получить остатки.')
+            return
+        self.stock_table.clearSelection()
+        self.stock_table.setRowCount(len(rows))
+        for row, (name, quantity) in enumerate(rows):
+            self.stock_table.setItem(row, 0, QTableWidgetItem(name))
+            self.stock_table.setItem(row, 1, QTableWidgetItem(str(quantity)))
+        card = create_card(
+            product, highlight_price=self.highlight_price, stock_lesson=self.stock_lesson,
+            order=self.order_product if self.role_id == 3 else None,
+        )
+        self.detail_area.setWidget(card)
+        self.switch_page(1)
+
     def show_orders(self):
-        """Показать учебный результат запроса заказов для сотрудника."""
-        if self.role_id in (1, 2):
-            count = self.db.execute_query('SELECT count(*) FROM public.orders')[0][0]
-            QMessageBox.information(self, 'Заказы', f'Заказов в учебной базе: {count}.')
+        if self.role_id not in (1, 2):
+            return
+        try:
+            rows = self.db.execute_query(
+                'SELECT order_id, order_date, status FROM public.orders '
+                'ORDER BY order_date DESC, order_id DESC'
+            )
+        except (DatabaseUnavailable, psycopg.Error):
+            QMessageBox.warning(self, 'Заказы', 'Не удалось загрузить заказы.')
+            return
+        labels = {'imported': 'Импортирован', 'new': 'Новый',
+                  'completed': 'Завершён', 'cancelled': 'Отменён'}
+        self.orders_table.setRowCount(len(rows))
+        for row, (number, date, status) in enumerate(rows):
+            values = (f'№ {number}', date.strftime('%d.%m.%Y'), labels.get(status, status))
+            for col, value in enumerate(values):
+                self.orders_table.setItem(row, col, QTableWidgetItem(value))
+        self.switch_page(2)
 
     def show_admin(self):
         """Показать результат проверки справочника ролей администратору."""
@@ -352,6 +473,7 @@ class MainWindow(QMainWindow):
         for product in self.products:
             layout.addWidget(create_card(
                 product, highlight_price=self.highlight_price, stock_lesson=self.stock_lesson,
+                details_action=self.show_product,
                 order=self.order_product if self.role_id == 3 else None,
             ))
         layout.addStretch()
