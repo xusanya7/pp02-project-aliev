@@ -395,3 +395,41 @@ def test_confirm_cart(dialog, monkeypatch):
     window.confirm_button.click()
     assert '42' in notices[-1] and window.cart_table.rowCount() == 0
     assert window.total_label.text() == 'Итого: 0 ₽'
+
+
+@requires_db
+def test_stock_rollback(dialog):
+    from src.database import OrderLine, StockError
+    from decimal import Decimal
+
+    db = dialog.db
+    sql = 'SELECT available_quantity FROM stock_items WHERE stock_item_id = 1'
+    before = db.execute_query(sql)[0][0]
+    with pytest.raises(StockError, match='Недостаточно'):
+        with db.cursor() as cursor:
+            db.decrease_stock(cursor, OrderLine(1, 1, 1, 2, Decimal('1492.50')))
+            cursor.execute(sql)
+            assert cursor.fetchone()[0] == before - 2
+            db.decrease_stock(cursor, OrderLine(9, 4, 25, 1000000, Decimal('142.50')))
+    assert db.execute_query(sql)[0][0] == before
+
+
+@requires_db
+def test_stock_variant_mismatch(dialog):
+    from src.database import OrderLine, StockError
+    from decimal import Decimal
+
+    with pytest.raises(StockError, match='Нет остатков'):
+        with dialog.db.cursor() as cursor:
+            dialog.db.decrease_stock(cursor, OrderLine(1, 2, 1, 1, Decimal('1492.50')))
+
+
+def test_update_must_affect_one_row():
+    from unittest.mock import Mock
+    from decimal import Decimal
+    from src.database import OrderLine, StockError
+
+    cursor = Mock(rowcount=0)
+    cursor.fetchone.return_value = (10,)
+    with pytest.raises(StockError, match='обновить остаток'):
+        Database.decrease_stock(cursor, OrderLine(1, 1, 1, 2, Decimal('1492.50')))

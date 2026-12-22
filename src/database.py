@@ -51,6 +51,10 @@ class UserProfile(NamedTuple):
         return ' '.join(part.strip() for part in parts if part and part.strip())
 
 
+class StockError(ValueError):
+    """Выбранный вариант недоступен в запрошенном количестве."""
+
+
 class DatabaseUnavailable(RuntimeError):
     pass
 
@@ -111,6 +115,29 @@ class Database:
             cursor.execute(sql, params)
             return cursor.rowcount
 
+    @staticmethod
+    def decrease_stock(cursor, line):
+        """Заблокировать конкретный вариант до окончания транзакции заказа."""
+        key = (line.stock_item_id, line.product_id, line.variant_id)
+        cursor.execute(
+            'SELECT available_quantity FROM public.stock_items '
+            'WHERE stock_item_id = %s AND product_id = %s AND variant_id = %s FOR UPDATE',
+            key,
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise StockError(f'Нет остатков для товара ID {line.product_id}.')
+        if line.quantity < 1 or row[0] < line.quantity:
+            raise StockError(f'Недостаточно товара (ID {line.product_id}). '
+                             f'Доступно {row[0]} шт., заказано {line.quantity} шт.')
+        cursor.execute(
+            'UPDATE public.stock_items SET available_quantity = available_quantity - %s '
+            'WHERE stock_item_id = %s AND product_id = %s AND variant_id = %s AND available_quantity >= %s',
+            (line.quantity, *key, line.quantity),
+        )
+        if cursor.rowcount != 1:
+            raise StockError(f'Не удалось обновить остаток товара ID {line.product_id}.')
+
     def save_order(self, user_id, lines):
         """Сохранить заказ целиком в одной транзакции psycopg."""
         if not user_id or not lines:
@@ -121,7 +148,9 @@ class Database:
                 (date.today(), user_id, 'new'),
             )
             order_id = cursor.fetchone()[0]
-            for line in lines:
+            # Общий порядок блокировок для заказов с пересекающимися позициями.
+            for line in sorted(lines, key=lambda item: item.stock_item_id):
+                self.decrease_stock(cursor, line)
                 cursor.execute(
                     'INSERT INTO public.order_items (order_id, stock_item_id, quantity, unit_price) '
                     'VALUES (%s, %s, %s, %s)',

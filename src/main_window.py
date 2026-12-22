@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
-from .database import DatabaseUnavailable, OrderLine
+from .database import DatabaseUnavailable, OrderLine, StockError
 from .discount import DISCOUNT_PERCENT, calculate_discount, calculate_price, discount_color
 
 
@@ -579,12 +579,17 @@ class MainWindow(QMainWindow):
                                    int(table.item(row, 1).text()), Decimal(table.item(row, 2).text())))
         try:
             order_id = self.db.save_order(self.user_id, lines)
+        except StockError as error:
+            QMessageBox.critical(self.cart_dialog, 'Недостаточно товара', str(error))
+            self.refresh_catalog()
+            return
         except (DatabaseUnavailable, psycopg.Error, ValueError):
             QMessageBox.critical(self.cart_dialog, 'Ошибка', 'Заказ не сохранён. Корзина оставлена без изменений.')
             return
         table.setRowCount(0)
         self.update_total()
         self.cart_dialog.accept()
+        self.refresh_catalog()
         QMessageBox.information(self, 'Заказ оформлен', f'Заказ № {order_id} оформлен. Позиций: {len(lines)}.')
 
     def add_to_cart(self, product_id, name, variant_name, variant, quantity):
