@@ -211,3 +211,39 @@ def test_customer_stock_navigation(dialog, monkeypatch):
     table = window.stock_table
     assert sum(int(table.item(i, 1).text()) for i in range(table.rowCount())) == window.products[index].quantity
     assert not window.detail_area.widget().findChild(QPushButton, "productOrder")
+
+
+@requires_db
+def test_product_card_modal(dialog, monkeypatch):
+    from PySide6.QtCore import QTimer
+    from src.main_window import ProductCard
+
+    dialog.login_input.setText("test_user_04")
+    dialog.login_button.click()
+    window = dialog.main_window
+    window.categories.setCurrentText("Удилища")
+    window.sort.setCurrentIndex(2)
+    products = list(window.products)
+    messages = []
+    opened = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[-1]))
+
+    def inspect():
+        card = QApplication.activeModalWidget()
+        try:
+            if isinstance(card, ProductCard):
+                opened.append((card.product_id, card.name_label.text(), card.db is window.db,
+                               card.variant_combo is card.size_combo, card.variant_combo.count(),
+                               card.image_label.pixmap().isNull()))
+                card.add_button.click()
+        finally:
+            if card is not None:
+                card.reject()
+
+    for index in (0, 1):
+        product = products[index]
+        QTimer.singleShot(100, inspect)
+        window.scroll.widget().findChildren(QPushButton, "openCard")[index].click()
+        assert opened[index] == (product.product_id, product.name, True, True, 0, False)
+        assert window.products == products
+    assert messages == ["Корзина будет подключена в РТ 19"] * 2

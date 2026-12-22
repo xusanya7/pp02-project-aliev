@@ -6,7 +6,7 @@ import psycopg
 from PySide6.QtCore import QLibraryInfo, Qt, QTranslator, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
+    QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
     QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
@@ -69,7 +69,62 @@ def load_product_image(image_name, resources=RESOURCES):
     return QPixmap(str(resources / 'picture.png')), True
 
 
-class ProductCard(QFrame):
+class ProductCard(QDialog):
+    """Модальная карточка использует уже загруженные сведения каталога."""
+
+    def __init__(self, product_id, parent=None):
+        super().__init__(parent)
+        self.product_id = product_id
+        self.db = parent.db if parent is not None else None
+        self.setWindowTitle('Карточка товара')
+        self.setMinimumWidth(410)
+        self.setup_ui()
+
+    def setup_ui(self):
+        items = getattr(self.parent(), 'products', ())
+        item = next((p for p in items if p.product_id == self.product_id), None)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(10)
+        layout.addWidget(QLabel(f'Карточка товара   ·   ID {self.product_id}'))
+        self.image_label = QLabel(alignment=ALIGN_CENTER)
+        photo, _ = load_product_image(item.image_name if item else None)
+        if photo.isNull():
+            self.image_label.setText('Фото недоступно')
+        else:
+            self.image_label.setPixmap(photo.scaled(
+                320, 190, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            ))
+        self.name_label = QLabel(item.name if item else f'Товар ID {self.product_id}')
+        self.name_label.setObjectName('heading')
+        self.description_label = QLabel(
+            f'{item.manufacturer} · {item.category}\nСостав: {item.composition}' if item else 'Описание недоступно'
+        )
+        self.price_label = QLabel('Цена варианта появится после подключения данных в РТ 17.')
+        for label in (self.image_label, self.name_label, self.description_label, self.price_label):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        self.size_combo = QComboBox()
+        self.variant_combo = self.size_combo
+        self.variant_combo.setAccessibleName('Вариант товара')
+        self.variant_combo.setPlaceholderText('Выбор варианта появится в РТ 17')
+        layout.addWidget(self.variant_combo)
+        actions = QHBoxLayout()
+        self.add_button = QPushButton('В корзину')
+        self.add_button.setProperty('primary', True)
+        self.add_button.clicked.connect(self.add_selected_to_cart)
+        close = QPushButton('Закрыть')
+        close.clicked.connect(self.reject)
+        actions.addWidget(self.add_button, 1)
+        actions.addWidget(close)
+        layout.addLayout(actions)
+
+    def add_selected_to_cart(self):
+        QMessageBox.information(self, 'Этап разработки', 'Корзина будет подключена в РТ 19')
+
+
+class CatalogTile(QFrame):
     def __init__(self):
         """Подготовить плавное изменение цвета рамки карточки."""
         super().__init__()
@@ -101,9 +156,10 @@ class ProductCard(QFrame):
         super().leaveEvent(event)
 
 
-def create_card(product, *, highlight_price=False, training_price=None, stock_lesson=False, order=None, details_action=None):
+def create_card(product, *, highlight_price=False, training_price=None, stock_lesson=False, order=None, details_action=None,
+                open_card=None):
     """Отрисовать карточку и состояние доступности конкретной модели."""
-    card = ProductCard()
+    card = CatalogTile()
     card.setObjectName('card')
     sold_out = product.quantity == 0
     card.setProperty('lessonOutOfStock', stock_lesson and sold_out)
@@ -140,6 +196,11 @@ def create_card(product, *, highlight_price=False, training_price=None, stock_le
     prices.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     # В учебном режиме отсутствие товара всегда важнее зелёной цены.
     add_price_labels(prices, product, highlight_price, training_price, stock_lesson and sold_out)
+    if open_card is not None:
+        product_button = QPushButton('Карточка')
+        product_button.setObjectName('openCard')
+        product_button.clicked.connect(lambda checked=False, pid=product.product_id: open_card(pid))
+        prices.addWidget(product_button)
     if details_action is not None:
         more = QPushButton('Подробнее')
         more.setObjectName('details')
@@ -410,6 +471,12 @@ class MainWindow(QMainWindow):
         if current_index > 0:
             self.switch_page(current_index - 1)
 
+    def open_product_card(self, product_id):
+        card = ProductCard(product_id, self)
+        card.exec()
+        card.deleteLater()
+        self.load_products()
+
     def show_product(self, product):
         try:
             rows = self.db.execute_query(
@@ -498,7 +565,7 @@ class MainWindow(QMainWindow):
         for product in self.products:
             layout.addWidget(create_card(
                 product, highlight_price=self.highlight_price, stock_lesson=self.stock_lesson,
-                details_action=self.show_product,
+                details_action=self.show_product, open_card=self.open_product_card,
                 order=self.order_product if self.role_id == 3 else None,
             ))
         layout.addStretch()
