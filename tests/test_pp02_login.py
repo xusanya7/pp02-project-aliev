@@ -332,3 +332,30 @@ def test_cart_variants_and_reset(dialog, monkeypatch):
     window.remove_button.click()
     assert window.total_label.text() == 'Итого: 0 ₽'
     assert not window.remove_button.isEnabled()
+
+
+@requires_db
+def test_edit_cart_quantity(dialog):
+    from src.main_window import ProductCard
+
+    dialog.login_input.setText('test_user_04')
+    dialog.login_button.click()
+    window = dialog.main_window
+    table = window.cart_table
+    card = ProductCard(1, window)
+    card.add_button.click()
+    table.clearSelection()
+    window.change_quantity()
+    assert not window.change_button.isEnabled()
+    table.selectRow(0)
+    window.change_quantity_spin.setValue(100)
+    assert window.change_quantity_spin.value() == 23
+    window.change_quantity_spin.setValue(3)
+    window.change_button.click()
+    assert table.item(0, 1).text() == '3'
+    assert table.item(0, 3).text() == '4477.50'
+    assert table.item(0, 4).text() == '1'
+    assert window.total_label.text() == 'Итого: 4477.50 ₽'
+    window.remove_button.click()
+    assert not window.change_button.isEnabled()
+    assert window.total_label.text() == 'Итого: 0 ₽'

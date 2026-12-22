@@ -544,7 +544,15 @@ class MainWindow(QMainWindow):
         self.remove_button.clicked.connect(self.remove_from_cart)
         actions.addWidget(back)
         actions.addStretch()
+        self.change_quantity_spin = QSpinBox()
+        self.change_quantity_spin.setSuffix(' шт.')
+        self.change_quantity_spin.setAccessibleName('Новое количество')
+        self.change_button = QPushButton('Изменить')
+        self.change_button.clicked.connect(self.change_quantity)
+        actions.addWidget(self.change_quantity_spin)
+        actions.addWidget(self.change_button)
         actions.addWidget(self.remove_button)
+        self.cart_table.itemSelectionChanged.connect(self.sync_quantity)
         layout.addLayout(actions)
         self.update_total()
 
@@ -580,6 +588,30 @@ class MainWindow(QMainWindow):
         self.update_total()
         return True
 
+    def sync_quantity(self):
+        table = self.cart_table
+        active = bool(table.selectedItems())
+        for control in (self.change_button, self.change_quantity_spin, self.remove_button):
+            control.setEnabled(active)
+        if active:
+            row = table.currentRow()
+            variant = table.item(row, 4).data(Qt.UserRole)
+            self.change_quantity_spin.setRange(1, variant['quantity'])
+            self.change_quantity_spin.setValue(int(table.item(row, 1).text()))
+        else:
+            self.change_quantity_spin.setRange(0, 0)
+
+    def change_quantity(self):
+        table = self.cart_table
+        if not table.selectedItems():
+            return
+        row = table.currentRow()
+        quantity = self.change_quantity_spin.value()
+        price = Decimal(table.item(row, 2).text())
+        table.item(row, 1).setText(str(quantity))
+        table.item(row, 3).setText(f'{quantity * price:.2f}')
+        self.update_total()
+
     def remove_from_cart(self):
         row = self.cart_table.currentRow()
         if row >= 0 and self.cart_table.selectedItems():
@@ -591,7 +623,7 @@ class MainWindow(QMainWindow):
         count = table.rowCount()
         total = sum((Decimal(table.item(row, 3).text()) for row in range(count)), Decimal(0))
         self.total_label.setText(f'Итого: {total:.2f} ₽' if count else 'Итого: 0 ₽')
-        self.remove_button.setEnabled(count > 0)
+        self.sync_quantity()
         self.order_button.setText(f'Корзина ({count})' if count else 'Корзина')
 
     def order_product(self, product):
