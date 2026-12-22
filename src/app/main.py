@@ -289,7 +289,18 @@ class Window(QMainWindow):
             if (key := selected()) is None:
                 return
             qty, price = self.cart[key]
-            new_qty, ok = QInputDialog.getInt(dialog, "Количество", "Количество, шт.", qty, 1)
+            rows = self.attempt(lambda: self.store.read(
+                "SELECT available_quantity FROM public.stock_items WHERE stock_item_id = %s", (key,)
+            ))
+            if rows is None:
+                return
+            limit = rows[0]["available_quantity"] if rows else 0
+            if limit < 1:
+                QMessageBox.warning(dialog, "Корзина", "Товара больше нет в наличии. Удалите позицию.")
+                return
+            new_qty, ok = QInputDialog.getInt(
+                dialog, "Количество", "Количество, шт.", min(qty, limit), 1, limit
+            )
             if ok:
                 self.cart[key] = new_qty, price
                 refresh()

@@ -146,7 +146,7 @@ def create_card(product, *, highlight_price=False, training_price=None, stock_le
         more.clicked.connect(lambda: details_action(product))
         prices.addWidget(more)
     if order is not None:
-        order_button = QPushButton('Оформить заказ')
+        order_button = QPushButton('Остатки')
         order_button.setProperty('primary', True)
         order_button.setObjectName('productOrder')
         order_button.setEnabled(not sold_out)
@@ -271,7 +271,7 @@ class MainWindow(QMainWindow):
         catalog = QVBoxLayout(self.catalog_page)
         catalog.setContentsMargins(0, 0, 0, 0)
         role_actions = QHBoxLayout()
-        self.order_button = QPushButton('Оформить заказ')
+        self.order_button = QPushButton('Как заказать?')
         self.order_button.setProperty('primary', True)
         self.order_button.clicked.connect(self.show_customer_action)
         self.manager_button = QPushButton('Заказы (менеджер)')
@@ -352,12 +352,12 @@ class MainWindow(QMainWindow):
     def show_customer_action(self):
         """Открыть учебный вход в оформление заказа покупателя."""
         if self.role_id == 3:
-            QMessageBox.information(self, 'Оформление заказа', 'Точка входа покупателя в модуль оформления.')
+            QMessageBox.information(self, 'Оформление заказа', 'Проверьте наличие по кнопке «Остатки». Корзина пока не подключена.')
 
     def order_product(self, product):
-        """Открыть учебное действие только для доступной модели."""
+        """Показать покупателю остатки выбранной модели."""
         if self.role_id == 3 and product.quantity > 0:
-            QMessageBox.information(self, 'Оформление заказа', f'{product.name} · доступно {product.quantity} шт.')
+            self.show_product(product)
 
     @staticmethod
     def read_only_table(headers):
@@ -427,7 +427,6 @@ class MainWindow(QMainWindow):
             self.stock_table.setItem(row, 1, QTableWidgetItem(str(quantity)))
         card = create_card(
             product, highlight_price=self.highlight_price, stock_lesson=self.stock_lesson,
-            order=self.order_product if self.role_id == 3 else None,
         )
         self.detail_area.setWidget(card)
         self.switch_page(1)

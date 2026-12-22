@@ -192,3 +192,22 @@ def test_retry_login(dialog, monkeypatch):
         dialog.login_button.click()
     assert errors == ["Логин должен содержать минимум 3 символа", "Пользователь не найден"]
     assert dialog.main_window.user_id == 4
+
+
+@requires_db
+def test_customer_stock_navigation(dialog, monkeypatch):
+    dialog.login_input.setText("test_user_04")
+    dialog.login_button.click()
+    window = dialog.main_window
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[-1]))
+    window.order_button.click()
+    assert "Корзина пока не подключена" in messages[-1]
+    actions = window.scroll.widget().findChildren(QPushButton, "productOrder")
+    index = next(i for i, action in enumerate(actions) if action.isEnabled())
+    assert actions[index].text() == "Остатки"
+    actions[index].click()
+    assert window.stacked_widget.currentIndex() == 1
+    table = window.stock_table
+    assert sum(int(table.item(i, 1).text()) for i in range(table.rowCount())) == window.products[index].quantity
+    assert not window.detail_area.widget().findChild(QPushButton, "productOrder")
