@@ -103,6 +103,8 @@ class Database:
 
     def get_products(self, *, category=None, search='', manufacturer=None, sort=0):
         """Получить каталог с общим набором параметризованных условий."""
+        if sort not in (0, 1, 2, 3):
+            raise ValueError('Неизвестный режим сортировки каталога')
         literal = search.strip().replace('!', '!!').replace('%', '!%').replace('_', '!_')
         params = dict(category=category, manufacturer=manufacturer, pattern=f'%{literal}%',
                       sort=sort, discount=DISCOUNT_PERCENT)

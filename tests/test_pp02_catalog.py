@@ -124,3 +124,30 @@ def test_catalog_search(catalog):
     field.clear()
     assert len(catalog.products) == 31
     assert catalog.scroll.widget().findChild(QLabel, "emptyResults") is None
+
+
+def test_category_filter(catalog):
+    combo = catalog.categories
+    assert combo.itemText(0) == "Все категории" and combo.itemData(0) is None
+    original = catalog.products
+    assert [combo.itemData(i) for i in range(1, combo.count())] == catalog.db.get_categories()
+    for i in range(1, combo.count()):
+        combo.setCurrentIndex(i)
+        assert catalog.products == [p for p in original if p.category == combo.currentData()]
+    combo.setCurrentIndex(0)
+    assert catalog.products == original
+
+
+def test_clear_category_preserves_search_and_sort(catalog):
+    catalog.search_input.setText("Берег")
+    catalog.sort.setCurrentIndex(2)
+    found = catalog.products
+    assert len(found) == 3
+    assert found[0].base_price > found[-1].base_price
+    catalog.categories.setCurrentText("Леска")
+    assert [p.name for p in catalog.products] == ["Леска Берег"]
+    catalog.categories.setCurrentIndex(0)
+    assert catalog.products == found
+    assert catalog.search_input.text() == "Берег" and catalog.sort.currentIndex() == 2
+    with pytest.raises(ValueError):
+        catalog.db.get_products(sort=99)
