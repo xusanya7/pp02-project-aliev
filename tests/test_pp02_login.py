@@ -199,10 +199,10 @@ def test_customer_stock_navigation(dialog, monkeypatch):
     dialog.login_input.setText("test_user_04")
     dialog.login_button.click()
     window = dialog.main_window
-    messages = []
-    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[-1]))
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(100, window.cart_dialog.reject)
     window.order_button.click()
-    assert "Корзина пока не подключена" in messages[-1]
+    assert window.total_label.text() == 'Итого: 0 ₽'
     actions = window.scroll.widget().findChildren(QPushButton, "productOrder")
     index = next(i for i, action in enumerate(actions) if action.isEnabled())
     assert actions[index].text() == "Остатки"
@@ -246,7 +246,11 @@ def test_product_card_modal(dialog, monkeypatch):
         window.scroll.widget().findChildren(QPushButton, "openCard")[index].click()
         assert opened[index] == (product.product_id, product.name, True, True, 3, False)
         assert window.products == products
-    assert messages == ["Корзина будет подключена в РТ 19"] * 2
+    assert not messages
+    assert window.cart_table.rowCount() == 2
+    assert window.cart_table.isColumnHidden(4)
+    for row in range(2):
+        assert int(window.cart_table.item(row, 4).text()) == products[row].product_id
 
 
 @requires_db
@@ -299,3 +303,32 @@ def test_upload_failures_keep_original(dialog, monkeypatch, tmp_path):
     dialog.role_id = 3
     card.load_image()
     assert errors == ['file', 'db']
+
+
+@requires_db
+def test_cart_variants_and_reset(dialog, monkeypatch):
+    from src.main_window import ProductCard
+
+    dialog.login_input.setText('test_user_04')
+    dialog.login_button.click()
+    window = dialog.main_window
+    table = window.cart_table
+    errors = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: errors.append(args[-1]))
+    for index, qty in [(0, 1), (0, 2), (1, 1), (0, 23)]:
+        card = ProductCard(1, window)
+        card.variant_combo.setCurrentIndex(index)
+        card.quantity_spin.setValue(qty)
+        card.add_button.click()
+    assert len(errors) == 1 and 'остаток' in errors[0]
+    assert table.rowCount() == 2 and table.columnCount() == 5
+    assert table.item(0, 1).text() == '3'
+    assert table.item(1, 4).data(Qt.UserRole)['variant_id'] == 2
+    assert window.total_label.text() == 'Итого: 6343.13 ₽'
+    table.selectRow(0)
+    window.remove_button.click()
+    assert window.total_label.text() == 'Итого: 1865.63 ₽'
+    table.selectRow(0)
+    window.remove_button.click()
+    assert window.total_label.text() == 'Итого: 0 ₽'
+    assert not window.remove_button.isEnabled()

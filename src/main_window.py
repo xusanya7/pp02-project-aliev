@@ -217,11 +217,16 @@ class ProductCard(QDialog):
         self.price_label.setText(f"{variant['price']:.2f} ₽" if variant else 'Нет вариантов')
         self.quantity_spin.setRange(int(limit > 0), limit)
         self.quantity_spin.setEnabled(limit > 0)
-        self.add_button.setEnabled(limit > 0)
+        self.add_button.setEnabled(limit > 0 and getattr(self.parent(), 'role_id', None) == 3)
         self.stock_label.setText(f'В наличии {limit} шт.' if limit else 'Нет в наличии')
 
     def add_selected_to_cart(self):
-        QMessageBox.information(self, 'Этап разработки', 'Корзина будет подключена в РТ 19')
+        variant = self.variant_combo.currentData()
+        if variant and self.add_button.isEnabled() and self.parent().add_to_cart(
+            self.product_id, self.product['name'], self.variant_combo.currentText(),
+            variant, self.quantity_spin.value()
+        ):
+            self.accept()
 
 
 class CatalogTile(QFrame):
@@ -432,7 +437,8 @@ class MainWindow(QMainWindow):
         catalog = QVBoxLayout(self.catalog_page)
         catalog.setContentsMargins(0, 0, 0, 0)
         role_actions = QHBoxLayout()
-        self.order_button = QPushButton('Как заказать?')
+        self.order_button = QPushButton('Корзина')
+        self.setup_cart()
         self.order_button.setProperty('primary', True)
         self.order_button.clicked.connect(self.show_customer_action)
         self.manager_button = QPushButton('Заказы (менеджер)')
@@ -510,10 +516,83 @@ class MainWindow(QMainWindow):
             button.setVisible(allowed)
             button.setEnabled(allowed)
 
+    def setup_cart(self):
+        self.cart_dialog = QDialog(self)
+        self.cart_dialog.setWindowTitle('Корзина')
+        self.cart_dialog.resize(790, 360)
+        layout = QVBoxLayout(self.cart_dialog)
+        title = QLabel('Корзина')
+        title.setObjectName('heading')
+        layout.addWidget(title)
+        self.cart_table = self.read_only_table(['Товар и вариант', 'Количество', 'Цена, ₽', 'Сумма, ₽', 'product_id'])
+        self.cart_table.setColumnHidden(4, True)
+        self.cart_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.cart_table.setSelectionMode(QTableWidget.SingleSelection)
+        header = self.cart_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        for column in range(1, 5):
+            header.setSectionResizeMode(column, QHeaderView.Fixed)
+            self.cart_table.setColumnWidth(column, 105)
+        layout.addWidget(self.cart_table)
+        self.total_label = QLabel()
+        self.total_label.setObjectName('price')
+        layout.addWidget(self.total_label, alignment=Qt.AlignRight)
+        actions = QHBoxLayout()
+        back = QPushButton('Вернуться в каталог')
+        back.clicked.connect(self.cart_dialog.reject)
+        self.remove_button = QPushButton('Удалить')
+        self.remove_button.clicked.connect(self.remove_from_cart)
+        actions.addWidget(back)
+        actions.addStretch()
+        actions.addWidget(self.remove_button)
+        layout.addLayout(actions)
+        self.update_total()
+
     def show_customer_action(self):
-        """Открыть учебный вход в оформление заказа покупателя."""
         if self.role_id == 3:
-            QMessageBox.information(self, 'Оформление заказа', 'Проверьте наличие по кнопке «Остатки». Корзина пока не подключена.')
+            self.cart_dialog.exec()
+
+    def add_to_cart(self, product_id, name, variant_name, variant, quantity):
+        if self.role_id != 3 or quantity < 1:
+            return False
+        table = self.cart_table
+        row = table.rowCount()
+        price = variant['price']
+        for index in range(row):
+            stored = table.item(index, 4).data(Qt.UserRole)
+            if stored['stock_item_id'] == variant['stock_item_id']:
+                if stored['price'] != price:
+                    QMessageBox.warning(self, 'Корзина', 'Цена изменилась. Удалите прежнюю позицию.')
+                    return False
+                row = index
+                quantity += int(table.item(row, 1).text())
+                break
+        if quantity > variant['quantity']:
+            QMessageBox.warning(self, 'Корзина', 'С учётом корзины превышен доступный остаток.')
+            return False
+        if row == table.rowCount():
+            table.insertRow(row)
+        values = (f'{name} · {variant_name}', str(quantity), f'{price:.2f}',
+                  f'{quantity * price:.2f}', str(product_id))
+        for column, value in enumerate(values):
+            table.setItem(row, column, QTableWidgetItem(value))
+        table.item(row, 4).setData(Qt.UserRole, variant)
+        self.update_total()
+        return True
+
+    def remove_from_cart(self):
+        row = self.cart_table.currentRow()
+        if row >= 0 and self.cart_table.selectedItems():
+            self.cart_table.removeRow(row)
+            self.update_total()
+
+    def update_total(self):
+        table = self.cart_table
+        count = table.rowCount()
+        total = sum((Decimal(table.item(row, 3).text()) for row in range(count)), Decimal(0))
+        self.total_label.setText(f'Итого: {total:.2f} ₽' if count else 'Итого: 0 ₽')
+        self.remove_button.setEnabled(count > 0)
+        self.order_button.setText(f'Корзина ({count})' if count else 'Корзина')
 
     def order_product(self, product):
         """Показать покупателю остатки выбранной модели."""
