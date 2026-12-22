@@ -6,6 +6,16 @@ from .database import DatabaseUnavailable
 from .main_window import MainWindow, RESOURCES
 
 
+def validate_login(raw: str) -> tuple[str | None, str | None]:
+    """Проверить ввод до обращения к базе, сохранив регистр и внутренние пробелы."""
+    login = raw.strip()
+    if not login:
+        return None, 'Введите логин (пробелы не считаются)'
+    if len(login) < 3:
+        return None, 'Логин должен содержать минимум 3 символа'
+    return login, None
+
+
 class LoginWindow(QDialog):
     def __init__(self, db, *, stock_lesson=False):
         """Настроить форму, кнопки и обработчики локального учебного входа."""
@@ -49,9 +59,10 @@ class LoginWindow(QDialog):
 
     def check_login(self):
         """Проверить логин и открыть каталог с найденным профилем."""
-        login = self.login_input.text().strip()
-        if not login:
-            QMessageBox.critical(self, 'Ошибка', 'Введите логин')
+        login, error = validate_login(self.login_input.text())
+        if error:
+            QMessageBox.critical(self, 'Ошибка', error)
+            self.login_input.selectAll()
             self.login_input.setFocus()
             return
         try:

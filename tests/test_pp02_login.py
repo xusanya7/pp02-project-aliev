@@ -7,7 +7,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 
 from src.database import Database, UserProfile
-from src.login_window import LoginWindow
+from src.login_window import LoginWindow, validate_login
 
 
 @pytest.fixture
@@ -62,7 +62,7 @@ def test_profile(dialog, login, role):
 
 @requires_db
 @pytest.mark.parametrize("login, message", [
-    ("   ", "Введите логин"), ("unknown_user", "Пользователь не найден"),
+    ("unknown_user", "Пользователь не найден"),
 ])
 def test_login_error(dialog, monkeypatch, login, message):
     errors = []
@@ -165,3 +165,30 @@ def test_switch_user(dialog):
     window.switch_button.click()
     assert not window.isVisible() and window.login_window.isVisible()
     window.login_window.reject()
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "ab", " a "])
+def test_invalid_input_before_lookup(dialog, monkeypatch, raw):
+    monkeypatch.setattr(dialog.db, "find_profile", lambda login: pytest.fail("Запрос к БД"))
+    errors = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: errors.append(text))
+    dialog.login_input.setText(raw)
+    dialog.login_button.click()
+    assert errors == ["Логин должен содержать минимум 3 символа" if raw.strip()
+                      else "Введите логин (пробелы не считаются)"]
+    assert dialog.isVisible() and dialog.main_window is None
+
+
+def test_minimum_login():
+    assert validate_login(" A Б ") == ("A Б", None)
+
+
+@requires_db
+def test_retry_login(dialog, monkeypatch):
+    errors = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: errors.append(text))
+    for raw in ("ab", "xyz123", " test_user_04 "):
+        dialog.login_input.setText(raw)
+        dialog.login_button.click()
+    assert errors == ["Логин должен содержать минимум 3 символа", "Пользователь не найден"]
+    assert dialog.main_window.user_id == 4
