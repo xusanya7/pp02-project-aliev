@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 
 from src.database import CATALOG_SQL, Database, Product
 from src.discount import calculate_price
-from src.main_window import configure_application, create_card
+from src.main_window import MainWindow, configure_application, create_card
 
 pytestmark = pytest.mark.skipif(
     os.getenv("PP02_TEST_DB") != "1", reason="Укажите выделенную БД и PP02_TEST_DB=1"
@@ -89,3 +89,38 @@ def test_rounding_preserves_discount_label():
     regular = create_card(model._replace(recent_orders=1))
     assert regular.findChild(QLabel, 'discount') is None
     assert regular.findChild(QLabel, 'price').text() == '10.02 ₽'
+
+
+@pytest.fixture
+def catalog():
+    app = QApplication.instance() or QApplication([])
+    db = Database()
+    try:
+        window = MainWindow(db)
+        window.show()
+        yield window
+        window.close()
+        app.processEvents()
+    finally:
+        db.close_all()
+
+
+def test_catalog_search(catalog):
+    field = catalog.search_input
+    assert field.placeholderText() == "Поиск..."
+    for query in ("форма", "Форма", "xyz", "%", "_"):
+        field.setText(query)
+        assert not catalog.products
+        assert catalog.scroll.widget().findChild(QLabel, "emptyResults") is not None
+    for query in ("Берег", "  бЕрЕг  "):
+        field.setText(query)
+        assert len(catalog.products) == 3
+        assert all("Берег" in p.name for p in catalog.products)
+    field.setText("Длина 2,1")
+    assert len(catalog.products) == 8
+    assert all("Длина" not in p.name for p in catalog.products)
+    field.setText("   ")
+    assert len(catalog.products) == 31
+    field.clear()
+    assert len(catalog.products) == 31
+    assert catalog.scroll.widget().findChild(QLabel, "emptyResults") is None

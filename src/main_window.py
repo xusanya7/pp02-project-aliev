@@ -303,7 +303,9 @@ class MainWindow(QMainWindow):
         catalog.addLayout(controls)
         self.search_input = QLineEdit()
         self.search_input.setObjectName('search_input')
-        self.search_input.setPlaceholderText('Поиск по названию или описанию')
+        self.search_input.setPlaceholderText('Поиск...')
+        self.search_input.setAccessibleName('Поиск по названию или описанию')
+        self.search_input.setClearButtonEnabled(True)
         catalog.addWidget(self.search_input)
         self.catalog_status = QLabel()
         self.catalog_status.setObjectName('catalog_status')
@@ -465,7 +467,7 @@ class MainWindow(QMainWindow):
         try:
             products = self.db.get_products(
                 category=self.categories.currentData(), manufacturer=self.manufacturers.currentData(),
-                search=self.search_input.text(), sort=self.sort.currentIndex(),
+                search=self.search_input.text().strip(), sort=self.sort.currentIndex(),
             )
         except (DatabaseUnavailable, psycopg.Error) as error:
             if self.products is None:
@@ -479,6 +481,11 @@ class MainWindow(QMainWindow):
         content = QWidget()
         content.setObjectName('catalogContents')
         layout = QVBoxLayout(content)
+        if not self.products:
+            empty = QLabel('Ничего не найдено. Измените запрос или сбросьте фильтры.')
+            empty.setObjectName('emptyResults')
+            empty.setAlignment(ALIGN_CENTER)
+            layout.addWidget(empty)
         for product in self.products:
             layout.addWidget(create_card(
                 product, highlight_price=self.highlight_price, stock_lesson=self.stock_lesson,
