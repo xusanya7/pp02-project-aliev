@@ -1,4 +1,6 @@
 import logging
+import shutil
+from uuid import uuid4
 from decimal import Decimal
 from pathlib import Path
 
@@ -6,7 +8,7 @@ import psycopg
 from PySide6.QtCore import QLibraryInfo, Qt, QTranslator, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
+    QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
     QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
@@ -14,7 +16,10 @@ from .database import DatabaseUnavailable
 from .discount import DISCOUNT_PERCENT, calculate_discount, calculate_price, discount_color
 
 
-RESOURCES = Path(__file__).with_name('resources')
+from .resource_utils import resource_path, image_folder
+
+
+RESOURCES = resource_path('.').resolve()
 LOGGER = logging.getLogger(__name__)
 ALIGN_CENTER = Qt.AlignmentFlag.AlignCenter
 LOW_STOCK_LIMIT = 3
@@ -48,6 +53,7 @@ QComboBox QAbstractItemView { color: #141c1f; background: white; selection-backg
 
 def configure_application(app):
     """Применить общий стиль, шрифт и иконку ко всем окнам."""
+    app.setApplicationName('PP02')
     translator = QTranslator(app)
     if translator.load('qtbase_ru', QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
         app.installTranslator(translator)
@@ -58,8 +64,15 @@ def configure_application(app):
 
 def load_product_image(image_name, resources=RESOURCES):
     """Загрузить фотографию или вернуть готовую заглушку."""
-    if image_name and image_name == Path(image_name).name:
-        photo = resources / 'Images' / image_name
+    if image_name:
+        path = Path(image_name)
+        photo = resources / 'Images' / image_name if path.name == image_name else Path()
+        if path.is_absolute() and not path.drive.startswith('\\'):
+            try:
+                if path.parent == image_folder() and not path.is_symlink():
+                    photo = path
+            except OSError:
+                pass
         if photo.is_file():
             pixmap = QPixmap(str(photo))
             if not pixmap.isNull():
@@ -97,6 +110,10 @@ class ProductCard(QDialog):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             layout.addWidget(label)
+        self.upload_button = QPushButton('Загрузить изображение')
+        self.upload_button.clicked.connect(self.load_image)
+        self.upload_button.setVisible(getattr(self.parent(), 'role_id', None) == 1)
+        layout.addWidget(self.upload_button)
         self.size_combo = self.variant_combo = QComboBox()
         self.variant_combo.setAccessibleName('Вариант товара')
         self.variant_combo.currentIndexChanged.connect(self.update_variant)
@@ -122,6 +139,7 @@ class ProductCard(QDialog):
     def load_product(self):
         self.variant_combo.clear()
         self.product = None
+        self.upload_button.setEnabled(False)
         self.image_label.clear()
         self.description_label.clear()
         self.update_variant()
@@ -134,6 +152,7 @@ class ProductCard(QDialog):
             self.name_label.setText('Товар не найден')
             return
         name, description, image = rows[0][:3]
+        self.upload_button.setEnabled(True)
         self.product = dict(name=name, image_name=image)
         self.name_label.setText(name)
         self.description_label.setText((description or 'Описание отсутствует').replace('шт..', 'шт.'))
@@ -144,6 +163,43 @@ class ProductCard(QDialog):
                     stock_item_id=stock_id, variant_id=variant_id, quantity=amount,
                     price=calculate_price(price, DISCOUNT_PERCENT if discounted else 0)
                 ))
+
+    def load_image(self):
+        if not self.product or not self.db or getattr(self.parent(), 'role_id', None) != 1:
+            return
+        filename, _ = QFileDialog.getOpenFileName(
+            self, 'Выберите изображение', '', 'Изображения (*.png *.jpg *.jpeg)'
+        )
+        if not filename:
+            return
+        source = Path(filename)
+        if source.suffix.lower() not in {'.png', '.jpg', '.jpeg'} or QPixmap(filename).isNull():
+            QMessageBox.warning(self, 'Изображение', 'Выберите исправный файл PNG или JPEG.')
+            return
+        target = None
+        try:
+            folder = image_folder()
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / (uuid4().hex + source.suffix.lower())
+            shutil.copy2(source, target)
+            if QPixmap(str(target)).isNull():
+                raise ValueError('Повреждённая копия')
+            updated = self.db.execute_update(
+                'UPDATE public.products SET image_name = %s WHERE product_id = %s',
+                (str(target), self.product_id),
+            )
+            if updated != 1:
+                raise ValueError('Товар не найден')
+        except (OSError, DatabaseUnavailable, psycopg.Error, ValueError):
+            if target:
+                try:
+                    target.unlink(missing_ok=True)
+                except OSError:
+                    LOGGER.warning('Не удалось удалить копию изображения')
+            QMessageBox.critical(self, 'Изображение', 'Не удалось сохранить фотографию товара.')
+            return
+        self.product['image_name'] = str(target)
+        self.show_photo(str(target))
 
     def show_photo(self, image):
         photo, fallback = load_product_image(image)

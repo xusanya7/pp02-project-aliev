@@ -265,3 +265,37 @@ def test_card_stock_limits(dialog):
     for pid in (31, -1):
         empty = ProductCard(pid, dialog)
         assert not empty.add_button.isEnabled() and empty.quantity_spin.maximum() == 0
+
+
+@requires_db
+def test_upload_failures_keep_original(dialog, monkeypatch, tmp_path):
+    import psycopg
+    from src import main_window as ui
+
+    dialog.role_id = 1
+    card = ui.ProductCard(1, dialog)
+    original = card.product['image_name']
+    old = tmp_path / 'old.png'
+    old.write_bytes((ui.RESOURCES / 'Images' / original).read_bytes())
+    invalid = tmp_path / 'invalid.png'
+    invalid.write_bytes(b'broken')
+    before = card.image_label.pixmap().cacheKey()
+    errors = []
+    monkeypatch.setattr(ui, 'image_folder', lambda: tmp_path)
+    monkeypatch.setattr(QMessageBox, 'critical', lambda *args: errors.append('db'))
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: errors.append('file'))
+
+    def fail(*args):
+        raise psycopg.Error('Сбой БД')
+
+    monkeypatch.setattr(dialog.db, 'execute_update', fail)
+    for name in ('', str(invalid), str(old)):
+        monkeypatch.setattr(ui.QFileDialog, 'getOpenFileName', lambda *args: (name, ''))
+        card.load_image()
+        assert card.image_label.pixmap().cacheKey() == before
+        assert card.product['image_name'] == original
+        assert set(tmp_path.iterdir()) == {old, invalid}
+    assert errors == ['file', 'db']
+    dialog.role_id = 3
+    card.load_image()
+    assert errors == ['file', 'db']
