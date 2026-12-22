@@ -7,7 +7,7 @@ from PySide6.QtCore import QLibraryInfo, Qt, QTranslator, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
-    QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
+    QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
 from .database import DatabaseUnavailable
@@ -41,7 +41,7 @@ QPushButton:disabled { color: #555555; background: #E8EEF0; }
 QFrame#card { border: 1px solid #70b2af; border-radius: 6px; background: #FFFFFF; }
 QFrame#card[lowStock="true"] { background: #ff8080; }
 QFrame#card[lessonOutOfStock="true"] { background: #ADD8E6; }
-QComboBox, QLineEdit { color: #000000; background: #D2F6E7; border: 1px solid #70b2af; padding: 5px 10px; }
+QSpinBox, QSpinBox QLineEdit, QComboBox, QLineEdit { color: #000000; background: #D2F6E7; border: 1px solid #70b2af; padding: 5px 10px; }
 QLineEdit#search_input { background: #FFFFFF; }
 QComboBox QAbstractItemView { color: #141c1f; background: white; selection-background-color: #d2f6e7; selection-color: #141c1f; }
 """
@@ -80,36 +80,35 @@ class ProductCard(QDialog):
         self.setMinimumWidth(410)
         self.setup_ui()
 
+        self.load_product()
+
     def setup_ui(self):
-        items = getattr(self.parent(), 'products', ())
-        item = next((p for p in items if p.product_id == self.product_id), None)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(10)
         layout.addWidget(QLabel(f'Карточка товара   ·   ID {self.product_id}'))
         self.image_label = QLabel(alignment=ALIGN_CENTER)
-        photo, _ = load_product_image(item.image_name if item else None)
-        if photo.isNull():
-            self.image_label.setText('Фото недоступно')
-        else:
-            self.image_label.setPixmap(photo.scaled(
-                320, 190, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-            ))
-        self.name_label = QLabel(item.name if item else f'Товар ID {self.product_id}')
+        self.name_label = QLabel()
         self.name_label.setObjectName('heading')
-        self.description_label = QLabel(
-            f'{item.manufacturer} · {item.category}\nСостав: {item.composition}' if item else 'Описание недоступно'
-        )
-        self.price_label = QLabel('Цена варианта появится после подключения данных в РТ 17.')
+        self.description_label = QLabel()
+        self.price_label = QLabel()
+        self.price_label.setObjectName('price')
         for label in (self.image_label, self.name_label, self.description_label, self.price_label):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             layout.addWidget(label)
-        self.size_combo = QComboBox()
-        self.variant_combo = self.size_combo
+        self.size_combo = self.variant_combo = QComboBox()
         self.variant_combo.setAccessibleName('Вариант товара')
-        self.variant_combo.setPlaceholderText('Выбор варианта появится в РТ 17')
+        self.variant_combo.currentIndexChanged.connect(self.update_variant)
         layout.addWidget(self.variant_combo)
+        line = QHBoxLayout()
+        line.addWidget(QLabel('Количество'))
+        self.quantity_spin = QSpinBox()
+        self.quantity_spin.setSuffix(' шт.')
+        line.addWidget(self.quantity_spin)
+        self.stock_label = QLabel()
+        line.addWidget(self.stock_label)
+        layout.addLayout(line)
         actions = QHBoxLayout()
         self.add_button = QPushButton('В корзину')
         self.add_button.setProperty('primary', True)
@@ -119,6 +118,51 @@ class ProductCard(QDialog):
         actions.addWidget(self.add_button, 1)
         actions.addWidget(close)
         layout.addLayout(actions)
+
+    def load_product(self):
+        self.variant_combo.clear()
+        self.product = None
+        self.image_label.clear()
+        self.description_label.clear()
+        self.update_variant()
+        try:
+            rows = self.db.get_product_details(self.product_id) if self.db else []
+        except (DatabaseUnavailable, psycopg.Error):
+            self.name_label.setText('Не удалось загрузить товар')
+            return
+        if not rows:
+            self.name_label.setText('Товар не найден')
+            return
+        name, description, image = rows[0][:3]
+        self.product = dict(name=name, image_name=image)
+        self.name_label.setText(name)
+        self.description_label.setText((description or 'Описание отсутствует').replace('шт..', 'шт.'))
+        self.show_photo(image)
+        for _, _, _, stock_id, variant_id, label, amount, price, discounted in rows:
+            if stock_id is not None:
+                self.variant_combo.addItem(label, dict(
+                    stock_item_id=stock_id, variant_id=variant_id, quantity=amount,
+                    price=calculate_price(price, DISCOUNT_PERCENT if discounted else 0)
+                ))
+
+    def show_photo(self, image):
+        photo, fallback = load_product_image(image)
+        self.image_label.setProperty('fallback', fallback)
+        if photo.isNull():
+            self.image_label.setText('Фото недоступно')
+        else:
+            self.image_label.setPixmap(photo.scaled(
+                320, 190, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            ))
+
+    def update_variant(self):
+        variant = self.variant_combo.currentData()
+        limit = variant['quantity'] if variant else 0
+        self.price_label.setText(f"{variant['price']:.2f} ₽" if variant else 'Нет вариантов')
+        self.quantity_spin.setRange(int(limit > 0), limit)
+        self.quantity_spin.setEnabled(limit > 0)
+        self.add_button.setEnabled(limit > 0)
+        self.stock_label.setText(f'В наличии {limit} шт.' if limit else 'Нет в наличии')
 
     def add_selected_to_cart(self):
         QMessageBox.information(self, 'Этап разработки', 'Корзина будет подключена в РТ 19')

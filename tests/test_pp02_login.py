@@ -244,6 +244,24 @@ def test_product_card_modal(dialog, monkeypatch):
         product = products[index]
         QTimer.singleShot(100, inspect)
         window.scroll.widget().findChildren(QPushButton, "openCard")[index].click()
-        assert opened[index] == (product.product_id, product.name, True, True, 0, False)
+        assert opened[index] == (product.product_id, product.name, True, True, 3, False)
         assert window.products == products
     assert messages == ["Корзина будет подключена в РТ 19"] * 2
+
+
+@requires_db
+def test_card_stock_limits(dialog):
+    from src.main_window import ProductCard
+
+    card = ProductCard(1, dialog)
+    assert card.name_label.text() == 'Спиннинг Берег'
+    card.quantity_spin.setValue(1000)
+    assert card.quantity_spin.value() == 23
+    card.variant_combo.setCurrentIndex(2)
+    assert card.quantity_spin.value() == card.quantity_spin.maximum() == 9
+    assert card.variant_combo.currentData()['variant_id'] == 3
+    card.show_photo(None)
+    assert card.image_label.property('fallback') and not card.image_label.pixmap().isNull()
+    for pid in (31, -1):
+        empty = ProductCard(pid, dialog)
+        assert not empty.add_button.isEnabled() and empty.quantity_spin.maximum() == 0

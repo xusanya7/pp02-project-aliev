@@ -120,6 +120,24 @@ class Database:
                       discount=DISCOUNT_PERCENT)
         return [Product(*row) for row in self.execute_query(query, params)]
 
+    def get_product_details(self, product_id):
+        return self.execute_query('''
+            SELECT p.product_name, p.description, p.image_name, s.stock_item_id,
+                   s.variant_id, v.variant_name, s.available_quantity, s.current_price,
+                   NOT EXISTS (
+                       SELECT 1 FROM public.stock_items t
+                       JOIN public.order_items i USING (stock_item_id)
+                       JOIN public.orders o USING (order_id)
+                       WHERE t.product_id = p.product_id AND o.status <> 'cancelled'
+                         AND o.order_date >= date_trunc('month', CURRENT_DATE) - INTERVAL '1 month'
+                         AND o.order_date < date_trunc('month', CURRENT_DATE)
+                   ) AS discounted
+            FROM public.products p
+            LEFT JOIN public.stock_items s USING (product_id)
+            LEFT JOIN public.variants v USING (variant_id)
+            WHERE p.product_id = %s ORDER BY s.variant_id
+        ''', (product_id,))
+
     def get_categories(self):
         """Загрузить названия категорий, представленных в каталоге."""
         return [row[0] for row in self.execute_query("""
