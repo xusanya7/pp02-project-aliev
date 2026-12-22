@@ -301,7 +301,12 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.manufacturers)
         controls.addWidget(QLabel('Сортировка'))
         self.sort = QComboBox()
-        self.sort.addItems(['По каталогу', 'Цена по возрастанию', 'Цена по убыванию', 'По наименованию'])
+        self.sort.setAccessibleName('Сортировка товаров')
+        self.sort.addItem('По каталогу', 0)
+        self.sort.addItem('По возрастанию', 1)
+        self.sort.addItem('По убыванию', 2)
+        self.sort.addItem('По наименованию', 3)
+        self.sort.setToolTip('Сортировка по цене учитывает скидку')
         controls.addWidget(self.sort)
         self.count = QLabel()
         controls.addWidget(self.count)
@@ -472,7 +477,7 @@ class MainWindow(QMainWindow):
         try:
             products = self.db.get_products(
                 category=self.categories.currentData(), manufacturer=self.manufacturers.currentData(),
-                search=self.search_input.text().strip(), sort=self.sort.currentIndex(),
+                search=self.search_input.text().strip(), sort=self.sort.currentData(),
             )
         except (DatabaseUnavailable, psycopg.Error) as error:
             if self.products is None:

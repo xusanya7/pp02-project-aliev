@@ -151,3 +151,20 @@ def test_clear_category_preserves_search_and_sort(catalog):
     assert catalog.search_input.text() == "Берег" and catalog.sort.currentIndex() == 2
     with pytest.raises(ValueError):
         catalog.db.get_products(sort=99)
+
+
+@pytest.mark.parametrize("direction, sign", [("По возрастанию", 1), ("По убыванию", -1)])
+def test_price_order(catalog, direction, sign):
+    def key(product):
+        price = calculate_price(product.base_price, 0 if product.recent_orders else 25)
+        return price * sign, product.product_id
+
+    original = catalog.products
+    catalog.sort.setCurrentText(direction)
+    assert catalog.products == sorted(original, key=key)
+    catalog.search_input.setText("Берег")
+    catalog.categories.setCurrentText("Леска")
+    assert [p.name for p in catalog.products] == ["Леска Берег"]
+    catalog.categories.setCurrentIndex(0)
+    assert catalog.products == sorted([p for p in original if "Берег" in p.name], key=key)
+    assert catalog.sort.currentText() == direction

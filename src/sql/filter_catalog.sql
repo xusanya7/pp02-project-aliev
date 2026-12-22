@@ -30,7 +30,3 @@ WITH monthly_orders AS (
 SELECT product_id, product_name, category_name, manufacturer, composition,
        base_price, image_name, quantity, recent_orders
 FROM priced
-ORDER BY CASE WHEN %(sort)s = 1 THEN final_price END ASC NULLS LAST,
-         CASE WHEN %(sort)s = 2 THEN final_price END DESC NULLS LAST,
-         CASE WHEN %(sort)s = 3 THEN product_name COLLATE "unicode" END,
-         product_id;

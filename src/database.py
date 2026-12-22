@@ -10,7 +10,8 @@ from .discount import DISCOUNT_PERCENT
 
 
 SQL = Path(__file__).with_name('sql')
-CATALOG_SQL = (SQL / 'filter_catalog.sql').read_text(encoding='utf-8')
+CATALOG_SELECT = (SQL / 'filter_catalog.sql').read_text(encoding='utf-8')
+CATALOG_SQL = CATALOG_SELECT + ' ORDER BY product_id'
 LOGIN_SQL = 'SELECT user_id, role_id FROM public.users WHERE login = %s'
 
 
@@ -103,12 +104,21 @@ class Database:
 
     def get_products(self, *, category=None, search='', manufacturer=None, sort=0):
         """Получить каталог с общим набором параметризованных условий."""
-        if sort not in (0, 1, 2, 3):
+        # Для одинаковых цен порядок стабилен при смене фильтров.
+        if sort == 1:
+            query = CATALOG_SELECT + ' ORDER BY final_price ASC NULLS LAST, product_id'
+        elif sort == 2:
+            query = CATALOG_SELECT + ' ORDER BY final_price DESC NULLS LAST, product_id'
+        elif sort == 3:
+            query = CATALOG_SELECT + ' ORDER BY product_name COLLATE "unicode", product_id'
+        elif sort == 0:
+            query = CATALOG_SQL
+        else:
             raise ValueError('Неизвестный режим сортировки каталога')
         literal = search.strip().replace('!', '!!').replace('%', '!%').replace('_', '!_')
         params = dict(category=category, manufacturer=manufacturer, pattern=f'%{literal}%',
-                      sort=sort, discount=DISCOUNT_PERCENT)
-        return [Product(*row) for row in self.execute_query(CATALOG_SQL, params)]
+                      discount=DISCOUNT_PERCENT)
+        return [Product(*row) for row in self.execute_query(query, params)]
 
     def get_categories(self):
         """Загрузить названия категорий, представленных в каталоге."""
