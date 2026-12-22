@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import NamedTuple
@@ -25,6 +26,14 @@ class Product(NamedTuple):
     image_name: str | None
     quantity: int
     recent_orders: int
+
+
+class OrderLine(NamedTuple):
+    product_id: int
+    variant_id: int
+    stock_item_id: int
+    quantity: int
+    price: Decimal
 
 
 class UserProfile(NamedTuple):
@@ -101,6 +110,24 @@ class Database:
         with self.cursor() as cursor:
             cursor.execute(sql, params)
             return cursor.rowcount
+
+    def save_order(self, user_id, lines):
+        """Сохранить заказ целиком в одной транзакции psycopg."""
+        if not user_id or not lines:
+            raise ValueError('Укажите покупателя и состав заказа.')
+        with self.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO public.orders (order_date, user_id, status) VALUES (%s, %s, %s) RETURNING order_id',
+                (date.today(), user_id, 'new'),
+            )
+            order_id = cursor.fetchone()[0]
+            for line in lines:
+                cursor.execute(
+                    'INSERT INTO public.order_items (order_id, stock_item_id, quantity, unit_price) '
+                    'VALUES (%s, %s, %s, %s)',
+                    (order_id, line.stock_item_id, line.quantity, line.price),
+                )
+        return order_id
 
     def get_products(self, *, category=None, search='', manufacturer=None, sort=0):
         """Получить каталог с общим набором параметризованных условий."""

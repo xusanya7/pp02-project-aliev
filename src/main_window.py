@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
-from .database import DatabaseUnavailable
+from .database import DatabaseUnavailable, OrderLine
 from .discount import DISCOUNT_PERCENT, calculate_discount, calculate_price, discount_color
 
 
@@ -552,6 +552,10 @@ class MainWindow(QMainWindow):
         actions.addWidget(self.change_quantity_spin)
         actions.addWidget(self.change_button)
         actions.addWidget(self.remove_button)
+        self.confirm_button = QPushButton('Подтвердить заказ')
+        self.confirm_button.setProperty('primary', True)
+        self.confirm_button.clicked.connect(self.confirm_order)
+        actions.addWidget(self.confirm_button)
         self.cart_table.itemSelectionChanged.connect(self.sync_quantity)
         layout.addLayout(actions)
         self.update_total()
@@ -559,6 +563,29 @@ class MainWindow(QMainWindow):
     def show_customer_action(self):
         if self.role_id == 3:
             self.cart_dialog.exec()
+
+    def confirm_order(self):
+        if self.role_id != 3 or not self.user_id:
+            return
+        table = self.cart_table
+        if not table.rowCount():
+            QMessageBox.warning(self.cart_dialog, 'Заказ', 'Корзина пуста')
+            return
+        lines = []
+        for row in range(table.rowCount()):
+            key = table.item(row, 4)
+            variant = key.data(Qt.UserRole)
+            lines.append(OrderLine(int(key.text()), variant['variant_id'], variant['stock_item_id'],
+                                   int(table.item(row, 1).text()), Decimal(table.item(row, 2).text())))
+        try:
+            order_id = self.db.save_order(self.user_id, lines)
+        except (DatabaseUnavailable, psycopg.Error, ValueError):
+            QMessageBox.critical(self.cart_dialog, 'Ошибка', 'Заказ не сохранён. Корзина оставлена без изменений.')
+            return
+        table.setRowCount(0)
+        self.update_total()
+        self.cart_dialog.accept()
+        QMessageBox.information(self, 'Заказ оформлен', f'Заказ № {order_id} оформлен. Позиций: {len(lines)}.')
 
     def add_to_cart(self, product_id, name, variant_name, variant, quantity):
         if self.role_id != 3 or quantity < 1:

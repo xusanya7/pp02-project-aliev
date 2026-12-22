@@ -359,3 +359,39 @@ def test_edit_cart_quantity(dialog):
     window.remove_button.click()
     assert not window.change_button.isEnabled()
     assert window.total_label.text() == 'Итого: 0 ₽'
+
+
+@requires_db
+def test_confirm_cart(dialog, monkeypatch):
+    from src.main_window import ProductCard
+    from decimal import Decimal
+    from src.database import OrderLine, DatabaseUnavailable
+
+    dialog.login_input.setText('test_user_04')
+    dialog.login_button.click()
+    window = dialog.main_window
+    notices = []
+    for kind in ('warning', 'critical', 'information'):
+        monkeypatch.setattr(QMessageBox, kind, lambda *args: notices.append(args[-1]))
+    window.confirm_button.click()
+    assert notices == ['Корзина пуста']
+    card = ProductCard(1, window)
+    card.quantity_spin.setValue(2)
+    card.add_button.click()
+
+    def fail(*args):
+        raise DatabaseUnavailable()
+
+    monkeypatch.setattr(dialog.db, 'save_order', fail)
+    window.confirm_button.click()
+    assert window.cart_table.rowCount() == 1 and 'не сохранён' in notices[-1]
+
+    def save(user_id, lines):
+        assert user_id == 4
+        assert lines == [OrderLine(1, 1, 1, 2, Decimal('1492.50'))]
+        return 42
+
+    monkeypatch.setattr(dialog.db, 'save_order', save)
+    window.confirm_button.click()
+    assert '42' in notices[-1] and window.cart_table.rowCount() == 0
+    assert window.total_label.text() == 'Итого: 0 ₽'
