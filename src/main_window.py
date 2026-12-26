@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import psycopg
-from PySide6.QtCore import QLibraryInfo, Qt, QTranslator, QVariantAnimation
+from PySide6.QtCore import QLibraryInfo, QSignalBlocker, Qt, QTranslator, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
@@ -387,15 +387,18 @@ ORDER_STATUSES = {'new': 'Новый', 'confirmed': 'В обработке', 'co
 
 
 class AddOrderDialog(QDialog):
-    def __init__(self, db, parent):
+    def __init__(self, db, parent, order_id=None):
         super().__init__(parent)
         self.db = db
-        self.order_id = None
+        self.order_id = order_id
         self.setWindowTitle('Добавить заказ')
         self.setMinimumWidth(420)
         self.setup_ui()
 
     def setup_ui(self):
+        if self.order_id is not None:
+            self.setup_items()
+            return
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(10)
@@ -428,6 +431,115 @@ class AddOrderDialog(QDialog):
         self.client_combo.currentIndexChanged.connect(self.update_save_button)
         if not self.client_combo.count():
             self.client_combo.setPlaceholderText('Нет доступных клиентов')
+
+    def setup_items(self):
+        self.setWindowTitle('Добавить товар')
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(10)
+        heading = QLabel(f'Товары заказа № {self.order_id}')
+        heading.setObjectName('heading')
+        layout.addWidget(heading)
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText('Поиск...')
+        self.search_input.setClearButtonEnabled(True)
+        self.product_combo = QComboBox()
+        self.size_combo = QComboBox()
+        self.quantity_spin = QSpinBox()
+        self.quantity_spin.setSuffix(' шт.')
+        for text, widget in [('Поиск по каталогу', self.search_input), ('Товар', self.product_combo),
+                             ('Вариант', self.size_combo), ('Количество', self.quantity_spin)]:
+            layout.addWidget(QLabel(text))
+            widget.setAccessibleName(text)
+            layout.addWidget(widget)
+        self.price_label = QLabel()
+        self.price_label.setObjectName('price')
+        layout.addWidget(self.price_label)
+        actions = QHBoxLayout()
+        done = QPushButton('Готово')
+        done.clicked.connect(self.accept)
+        self.add_button = QPushButton('Добавить в заказ')
+        self.add_button.setProperty('primary', True)
+        self.add_button.setDefault(True)
+        actions.addWidget(done)
+        actions.addWidget(self.add_button)
+        layout.addLayout(actions)
+        self.search_input.textChanged.connect(self.load_products)
+        self.product_combo.currentIndexChanged.connect(self.load_variants)
+        self.size_combo.currentIndexChanged.connect(self.update_quantity)
+        self.quantity_spin.valueChanged.connect(self.update_price)
+        self.add_button.clicked.connect(self.add_item_to_order)
+        self.load_products()
+
+    def load_products(self):
+        self.product_combo.clear()
+        if self.parent().role_id not in (1, 2):
+            return
+        try:
+            products = self.db.get_products(search=self.search_input.text().strip())
+        except (DatabaseUnavailable, psycopg.Error):
+            self.price_label.setText('Каталог недоступен')
+            self.add_button.setEnabled(False)
+            return
+        self.product_combo.setPlaceholderText('Ничего не найдено')
+        with QSignalBlocker(self.product_combo):
+            for product in products:
+                self.product_combo.addItem(f'{product.name} · {product.manufacturer}', product.product_id)
+            self.product_combo.setCurrentIndex(0 if products else -1)
+        self.load_variants()
+
+    def load_variants(self):
+        product_id = self.product_combo.currentData()
+        with QSignalBlocker(self.size_combo):
+            self.size_combo.clear()
+            if product_id is not None:
+                try:
+                    rows = self.db.get_product_details(product_id)
+                except (DatabaseUnavailable, psycopg.Error):
+                    self.update_quantity()
+                    self.price_label.setText('Не удалось загрузить варианты')
+                    return
+                for _, _, _, stock_id, variant_id, label, amount, price, discounted in rows:
+                    if stock_id is not None:
+                        unit = calculate_price(price, DISCOUNT_PERCENT if discounted else 0)
+                        self.size_combo.addItem(label, OrderLine(product_id, variant_id, stock_id, amount, unit))
+        self.update_quantity()
+
+    def update_quantity(self):
+        option = self.size_combo.currentData()
+        limit = option.quantity if option else 0
+        self.quantity_spin.setRange(int(limit > 0), limit)
+        self.quantity_spin.setValue(1 if limit else 0)
+        self.quantity_spin.setEnabled(limit > 0)
+        self.add_button.setEnabled(limit > 0)
+        self.update_price()
+
+    def update_price(self):
+        option = self.size_combo.currentData()
+        if option and option.quantity:
+            total = option.price * self.quantity_spin.value()
+            self.price_label.setText(f'В наличии {option.quantity} шт.   ·   Сумма {total:.2f} ₽')
+        else:
+            self.price_label.setText('Нет в наличии' if option else 'Нет доступных вариантов')
+
+    def add_item_to_order(self):
+        option = self.size_combo.currentData()
+        if self.parent().role_id not in (1, 2) or not self.order_id or not option or not option.quantity:
+            return
+        line = option._replace(quantity=self.quantity_spin.value())
+        try:
+            self.db.add_order_item(self.order_id, line)
+        except StockError as error:
+            QMessageBox.warning(self, 'Остатки', str(error))
+        except (DatabaseUnavailable, psycopg.Error, ValueError):
+            QMessageBox.critical(self, 'Ошибка', 'Не удалось сохранить позицию заказа.')
+            return
+        else:
+            QMessageBox.information(self, 'Заказы', 'Товар добавлен в заказ.')
+        self.load_variants()
+        index = next((i for i in range(self.size_combo.count())
+                      if self.size_combo.itemData(i).stock_item_id == line.stock_item_id), -1)
+        self.size_combo.setCurrentIndex(index)
 
     def update_save_button(self):
         self.save_button.setEnabled(self.client_combo.currentData() is not None)
@@ -900,6 +1012,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, 'Заказы', 'Не удалось получить список клиентов.')
             return
         if dialog.exec() == QDialog.Accepted:
+            items = AddOrderDialog(self.db, self, dialog.order_id)
+            items.exec()
+            items.deleteLater()
             self.show_orders(dialog.order_id)
         dialog.deleteLater()
 

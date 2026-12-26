@@ -178,6 +178,21 @@ class Database:
                 raise ValueError('Клиент не найден')
             return row[0]
 
+    def add_order_item(self, order_id, line):
+        if not order_id:
+            raise ValueError('Сначала создайте заказ.')
+        with self.cursor() as cursor:
+            cursor.execute('SELECT status FROM public.orders WHERE order_id = %s FOR UPDATE', (order_id,))
+            order = cursor.fetchone()
+            if not order or order[0] == 'cancelled':
+                raise ValueError('Заказ отсутствует или отменён.')
+            self.decrease_stock(cursor, line)
+            cursor.execute(
+                'INSERT INTO public.order_items (order_id, stock_item_id, quantity, unit_price) '
+                'VALUES (%s, %s, %s, %s)',
+                (order_id, line.stock_item_id, line.quantity, line.price),
+            )
+
     def get_orders(self):
         # Суммы рассчитаны по ценам на момент оформления.
         return self.execute_query('''

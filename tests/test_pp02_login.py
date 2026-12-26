@@ -658,3 +658,48 @@ def test_reject_invalid_customer(dialog):
     with pytest.raises(ValueError, match='статус'):
         dialog.db.create_order(4, 'invalid')
     assert dialog.db.get_clients()
+
+
+@requires_db
+def test_staff_item_search_and_limits(dialog, monkeypatch):
+    from src.main_window import AddOrderDialog
+    from unittest.mock import Mock
+
+    dialog.login_input.setText('test_user_02')
+    dialog.login_button.click()
+    window = dialog.main_window
+    form = AddOrderDialog(window.db, window, 701)
+    form.search_input.setText('бЕрЕг')
+    form.product_combo.setCurrentIndex(form.product_combo.findData(1))
+    assert form.size_combo.count() == 3
+    form.size_combo.setCurrentIndex(2)
+    form.quantity_spin.setValue(100)
+    assert form.quantity_spin.value() == 9
+    add = Mock()
+    monkeypatch.setattr(window.db, 'add_order_item', add)
+    form.add_button.click()
+    oid, line = add.call_args.args
+    assert (oid, line.product_id, line.variant_id, line.quantity) == (701, 1, 3, 9)
+    form.search_input.setText('xyz-no-match')
+    assert not form.add_button.isEnabled() and form.size_combo.count() == 0
+    assert form.quantity_spin.maximum() == 0
+    form.search_input.clear()
+    form.product_combo.setCurrentIndex(form.product_combo.findData(31))
+    assert not form.add_button.isEnabled()
+    form.add_button.click()
+    add.assert_called_once()
+
+
+@requires_db
+def test_order_item_rollback(dialog):
+    import psycopg
+    from src.database import OrderLine
+    from decimal import Decimal
+
+    db = dialog.db
+    sql = 'SELECT available_quantity FROM stock_items WHERE stock_item_id = 1'
+    before = db.execute_query(sql)
+    oid = db.execute_query("SELECT MIN(order_id) FROM orders WHERE status <> 'cancelled'")[0][0]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.add_order_item(oid, OrderLine(1, 1, 1, 1, Decimal('-1')))
+    assert db.execute_query(sql) == before
