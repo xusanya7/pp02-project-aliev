@@ -114,6 +114,10 @@ class ProductCard(QDialog):
         self.upload_button.clicked.connect(self.load_image)
         self.upload_button.setVisible(getattr(self.parent(), 'role_id', None) == 1)
         layout.addWidget(self.upload_button)
+        self.delete_button = QPushButton('Удалить')
+        self.delete_button.setVisible(getattr(self.parent(), 'role_id', None) == 1)
+        self.delete_button.clicked.connect(self.delete_product)
+        layout.addWidget(self.delete_button)
         self.size_combo = self.variant_combo = QComboBox()
         self.variant_combo.setAccessibleName('Вариант товара')
         self.variant_combo.currentIndexChanged.connect(self.update_variant)
@@ -140,6 +144,7 @@ class ProductCard(QDialog):
         self.variant_combo.clear()
         self.product = None
         self.upload_button.setEnabled(False)
+        self.delete_button.setEnabled(False)
         self.image_label.clear()
         self.description_label.clear()
         self.update_variant()
@@ -153,6 +158,7 @@ class ProductCard(QDialog):
             return
         name, description, image = rows[0][:3]
         self.upload_button.setEnabled(True)
+        self.delete_button.setEnabled(True)
         self.product = dict(name=name, image_name=image)
         self.name_label.setText(name)
         self.description_label.setText((description or 'Описание отсутствует').replace('шт..', 'шт.'))
@@ -163,6 +169,27 @@ class ProductCard(QDialog):
                     stock_item_id=stock_id, variant_id=variant_id, quantity=amount,
                     price=calculate_price(price, DISCOUNT_PERCENT if discounted else 0)
                 ))
+
+    def delete_product(self):
+        if not self.product or getattr(self.parent(), 'role_id', None) != 1:
+            return
+        answer = QMessageBox.question(
+            self, 'Удаление',
+            f"Удалить «{self.product['name']}» (ID {self.product_id}) и все его складские варианты?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            deleted = self.db.delete_product(self.product_id)
+        except psycopg.errors.ForeignKeyViolation:
+            QMessageBox.warning(self, 'Удаление', 'Товар нельзя удалить: он есть в заказах.')
+            return
+        except (DatabaseUnavailable, psycopg.Error):
+            QMessageBox.critical(self, 'Удаление', 'Не удалось удалить товар. Проверьте подключение к базе.')
+            return
+        QMessageBox.information(self, 'Удаление', 'Товар удалён.' if deleted else 'Товар уже отсутствует.')
+        self.accept()  # После закрытия open_product_card обновит каталог.
 
     def load_image(self):
         if not self.product or not self.db or getattr(self.parent(), 'role_id', None) != 1:

@@ -433,3 +433,41 @@ def test_update_must_affect_one_row():
     cursor.fetchone.return_value = (10,)
     with pytest.raises(StockError, match='обновить остаток'):
         Database.decrease_stock(cursor, OrderLine(1, 1, 1, 2, Decimal('1492.50')))
+
+
+@requires_db
+def test_delete_protection(dialog, monkeypatch):
+    from src.main_window import ProductCard
+    from unittest.mock import Mock
+
+    dialog.role_id = 3
+    card = ProductCard(1, dialog)
+    confirm = Mock(return_value=QMessageBox.No)
+    delete = Mock(return_value=True)
+    monkeypatch.setattr(QMessageBox, 'question', confirm)
+    monkeypatch.setattr(dialog.db, 'delete_product', delete)
+    card.delete_product()
+    assert card.delete_button.isHidden() and not confirm.called
+    dialog.role_id = 1
+    card = ProductCard(1, dialog)
+    card.delete_button.click()
+    assert not delete.called and confirm.call_args.args[-1] == QMessageBox.No
+    confirm.return_value = QMessageBox.Yes
+    card.delete_button.click()
+    delete.assert_called_once_with(1)
+    assert card.result() == QDialog.Accepted
+
+
+@requires_db
+def test_delete_rollback(dialog):
+    import psycopg
+
+    db = dialog.db
+    with db.cursor() as cursor:
+        cursor.execute('SELECT product_id FROM stock_items JOIN order_items USING (stock_item_id) LIMIT 1')
+        pid = cursor.fetchone()[0]
+    before = db.get_product_details(pid)
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        db.delete_product(pid)
+    assert db.get_product_details(pid) == before
+    assert not db.delete_product(-1)

@@ -176,6 +176,19 @@ class Database:
                       discount=DISCOUNT_PERCENT)
         return [Product(*row) for row in self.execute_query(query, params)]
 
+    def delete_product(self, product_id):
+        """Удалить модель и варианты атомарно. Заказы защищены внешним ключом."""
+        with self.cursor() as cursor:
+            cursor.execute('SELECT product_id FROM public.products WHERE product_id = %s FOR UPDATE',
+                           (product_id,))
+            if cursor.fetchone() is None:
+                return False
+            cursor.execute('DELETE FROM public.stock_items WHERE product_id = %s', (product_id,))
+            cursor.execute('DELETE FROM public.products WHERE product_id = %s', (product_id,))
+            if cursor.rowcount != 1:
+                raise DatabaseUnavailable('Товар не удалён.')
+        return True
+
     def get_product_details(self, product_id):
         return self.execute_query('''
             SELECT p.product_name, p.description, p.image_name, s.stock_item_id,
