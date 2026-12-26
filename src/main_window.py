@@ -82,6 +82,15 @@ def load_product_image(image_name, resources=RESOURCES):
     return QPixmap(str(resources / 'picture.png')), True
 
 
+def deletion_warning(parent, error, entity):
+    messages = {
+        'order_items_order_fk': 'Заказ нельзя удалить: в нём есть позиции.',
+        'order_items_stock_fk': 'Товар нельзя удалить: он есть в заказах.',
+    }
+    message = messages.get(error.diag.constraint_name, f'{entity} нельзя удалить: есть связанные записи.')
+    QMessageBox.warning(parent, 'Удаление', message)
+
+
 class ProductCard(QDialog):
     """Модальная карточка использует уже загруженные сведения каталога."""
 
@@ -183,8 +192,8 @@ class ProductCard(QDialog):
             return
         try:
             deleted = self.db.delete_product(self.product_id)
-        except psycopg.errors.ForeignKeyViolation:
-            QMessageBox.warning(self, 'Удаление', 'Товар нельзя удалить: он есть в заказах.')
+        except psycopg.errors.ForeignKeyViolation as error:
+            deletion_warning(self, error, 'Товар')
             return
         except (DatabaseUnavailable, psycopg.Error):
             QMessageBox.critical(self, 'Удаление', 'Не удалось удалить товар. Проверьте подключение к базе.')
@@ -1146,8 +1155,8 @@ class MainWindow(QMainWindow):
             return
         try:
             self.db.delete_order(self.user_id, order_id)
-        except psycopg.errors.ForeignKeyViolation:
-            QMessageBox.warning(self, 'Заказы', 'Заказ не удалён. На него ссылаются другие записи.')
+        except psycopg.errors.ForeignKeyViolation as error:
+            deletion_warning(self, error, 'Заказ')
             return
         except ORDER_ERRORS:
             QMessageBox.warning(self, 'Заказы', 'Не удалось удалить заказ. Проверьте права и подключение.')

@@ -840,3 +840,32 @@ def test_refresh_selection_after_change(dialog, monkeypatch):
     window.refresh_after_change(deleted_row=0)
     assert table.rowCount() == 0 and window.details_table.rowCount() == 0
     assert window.order_total_label.isHidden() and 'пока нет' in window.details_title.text()
+
+
+@requires_db
+def test_related_records_warnings(dialog, monkeypatch):
+    from src.main_window import ProductCard
+    from unittest.mock import Mock
+
+    dialog.login_input.setText('test_user_01')
+    dialog.login_button.click()
+    window = dialog.main_window
+    db = window.db
+    oid, pid = db.execute_query(
+        'SELECT order_id, product_id FROM order_items JOIN stock_items USING (stock_item_id) LIMIT 1'
+    )[0]
+    lines = db.get_order_items(oid)
+    product = db.get_product_details(pid)
+    warning = Mock()
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, 'warning', warning)
+    monkeypatch.setattr(db, '_delete_order_lines', lambda *args: None)
+    window.show_orders(oid)
+    window.delete_selected.click()
+    assert warning.call_args.args[2] == 'Заказ нельзя удалить: в нём есть позиции.'
+    assert db.get_order_items(oid) == lines
+    card = ProductCard(pid, window)
+    card.delete_button.click()
+    assert warning.call_args.args[2] == 'Товар нельзя удалить: он есть в заказах.'
+    assert db.get_product_details(pid) == product
+    assert db.get_order_items(oid) == lines
