@@ -558,3 +558,41 @@ def test_orders_button_visibility(dialog, login, expected):
     assert all(b.isHidden() and not b.isEnabled() for b in buttons)
     assert not window.admin_button.isVisible()
     assert not window.all_orders.isEnabled()
+
+
+@requires_db
+def test_order_list_and_click(dialog, monkeypatch):
+    from decimal import Decimal
+
+    dialog.login_input.setText('test_user_02')
+    dialog.login_button.click()
+    window = dialog.main_window
+    window.orders_button.click()
+    table = window.orders_table
+    assert table.columnCount() == 4 and table.rowCount() > 0
+    from PySide6.QtWidgets import QTableWidget
+    assert table.selectionBehavior() == QTableWidget.SelectRows
+    order_id = table.item(0, 0).data(Qt.UserRole)
+    assert order_id == table.item(0, 3).data(Qt.UserRole)
+    table.cellClicked.emit(0, 3)
+    assert window.details_title.text() == f'Состав заказа № {order_id}'
+    expected = window.db.execute_query(
+        'SELECT SUM(quantity * unit_price) FROM order_items WHERE order_id = %s', (order_id,)
+    )[0][0]
+    assert table.item(0, 2).text() == f'{expected:.2f} ₽'
+    details = window.details_table
+    assert sum(Decimal(details.item(i, 3).text()) for i in range(details.rowCount())) == expected
+    monkeypatch.setattr(window.db, 'get_orders', lambda: [])
+    window.load_orders()
+    assert table.rowCount() == details.rowCount() == 0
+    assert window.details_table.isHidden()
+
+
+@requires_db
+def test_guest_cannot_read_orders(dialog, monkeypatch):
+    dialog.open_guest()
+    window = dialog.main_window
+    monkeypatch.setattr(window.db, 'execute_query', lambda *args: pytest.fail('Доступ к заказам'))
+    assert not window.load_orders()
+    window.load_order_details(1)
+    assert not window.details_table.isVisible()

@@ -158,6 +158,31 @@ class Database:
                 )
         return order_id
 
+    def get_orders(self):
+        # Суммы рассчитаны по ценам на момент оформления.
+        return self.execute_query('''
+            SELECT o.order_id, o.order_date,
+                   COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.last_name, u.first_name,
+                                                  NULLIF(TRIM(u.middle_name), ''))), ''), 'Клиент не указан'),
+                   COALESCE(SUM(i.quantity * i.unit_price), 0), o.status
+            FROM public.orders o
+            LEFT JOIN public.users u USING (user_id)
+            LEFT JOIN public.order_items i USING (order_id)
+            GROUP BY o.order_id, u.last_name, u.first_name, u.middle_name
+            ORDER BY o.order_date DESC, o.order_id DESC
+        ''')
+
+    def get_order_items(self, order_id):
+        return self.execute_query('''
+            SELECT COALESCE(p.product_name, 'Товар удалён'), v.variant_name,
+                   i.quantity, i.unit_price
+            FROM public.order_items i
+            LEFT JOIN public.stock_items s USING (stock_item_id)
+            LEFT JOIN public.products p USING (product_id)
+            LEFT JOIN public.variants v USING (variant_id)
+            WHERE i.order_id = %s ORDER BY i.order_item_id
+        ''', (order_id,))
+
     def get_products(self, *, category=None, search='', manufacturer=None, sort=0):
         """Получить каталог с общим набором параметризованных условий."""
         # Для одинаковых цен порядок стабилен при смене фильтров.
