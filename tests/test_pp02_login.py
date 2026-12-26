@@ -727,3 +727,31 @@ def test_order_status_roundtrip(dialog, code, label):
     finally:
         with window.db.cursor() as cursor:
             cursor.execute('DELETE FROM orders WHERE order_id = %s', (oid,))
+
+
+@requires_db
+def test_admin_order_edit(dialog):
+    from src.main_window import EditOrderDialog
+
+    dialog.login_input.setText('test_user_01')
+    dialog.login_button.click()
+    window = dialog.main_window
+    db = window.db
+    oid = db.create_order(4, 'new')
+    try:
+        form = EditOrderDialog(db, window, oid)
+        assert form.client_combo.currentData() == 4 and form.status_combo.currentData() == 'new'
+        form.client_combo.setCurrentIndex(form.client_combo.findData(5))
+        form.status_combo.setCurrentIndex(1)
+        form.date_edit.setDate(form.date_edit.date().addDays(-1))
+        form.save_button.click()
+        day = form.date_edit.date().toPython()
+        assert db.get_order(oid) == (day, 5, 'confirmed')
+        with pytest.raises(PermissionError):
+            db.update_order(2, oid, day, 4, 'new')
+        with pytest.raises(ValueError):
+            db.update_order(1, oid, day, -1, 'new')
+        assert db.get_order(oid) == (day, 5, 'confirmed')
+    finally:
+        with db.cursor() as cursor:
+            cursor.execute('DELETE FROM orders WHERE order_id = %s', (oid,))

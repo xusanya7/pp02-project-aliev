@@ -8,7 +8,7 @@ import psycopg
 from PySide6.QtCore import QLibraryInfo, QSignalBlocker, Qt, QTranslator, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
+    QComboBox, QDateEdit, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStyle,
     QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
@@ -557,6 +557,67 @@ class AddOrderDialog(QDialog):
         self.accept()
 
 
+ORDER_ERRORS = (DatabaseUnavailable, psycopg.Error, ValueError, PermissionError)
+
+
+class EditOrderDialog(QDialog):
+    def __init__(self, db, parent, order_id):
+        super().__init__(parent)
+        if parent.role_id != 1 or not order_id:
+            raise PermissionError('Выберите заказ под учётной записью администратора')
+        self.db = db
+        self.order_id = order_id
+        self.setWindowTitle('Редактировать заказ')
+        self.setMinimumWidth(440)
+        layout = QVBoxLayout(self)
+        heading = QLabel(f'Редактировать заказ № {order_id}')
+        heading.setObjectName('productName')
+        layout.addWidget(heading)
+        self.date_edit = QDateEdit()
+        self.date_edit.setCalendarPopup(True)
+        self.date_edit.setDisplayFormat('dd.MM.yyyy')
+        self.client_combo = QComboBox()
+        self.status_combo = QComboBox()
+        for name, field in [('Дата', self.date_edit), ('Клиент', self.client_combo), ('Статус', self.status_combo)]:
+            layout.addWidget(QLabel(name))
+            layout.addWidget(field)
+        self.load_order_data()
+        actions = QHBoxLayout()
+        cancel = QPushButton('Отмена')
+        cancel.clicked.connect(self.reject)
+        self.save_button = QPushButton('Сохранить')
+        self.save_button.setObjectName('primary')
+        self.save_button.clicked.connect(self.save_order)
+        actions.addWidget(cancel)
+        actions.addWidget(self.save_button)
+        layout.addLayout(actions)
+
+    def load_order_data(self):
+        day, client, status = self.db.get_order(self.order_id)
+        self.date_edit.setDate(day)
+        self.client_combo.clear()
+        for key, name in self.db.get_clients():
+            self.client_combo.addItem(name, key)
+        self.client_combo.setCurrentIndex(self.client_combo.findData(client))
+        self.status_combo.clear()
+        for code, label in STATUS_LABELS.items():
+            if code == status or (code in ORDER_STATUSES and status != 'cancelled'):
+                self.status_combo.addItem(label, code)
+        self.status_combo.setCurrentIndex(self.status_combo.findData(status))
+
+    def save_order(self):
+        if self.parent().role_id != 1:
+            return
+        try:
+            self.db.update_order(self.parent().user_id, self.order_id, self.date_edit.date().toPython(),
+                                 self.client_combo.currentData(), self.status_combo.currentData())
+        except ORDER_ERRORS:
+            QMessageBox.warning(self, 'Заказы', 'Не удалось сохранить заказ. Проверьте клиента и права доступа.')
+            return
+        QMessageBox.information(self, 'Заказы', 'Заказ обновлён')
+        self.accept()
+
+
 class MainWindow(QMainWindow):
     def __init__(self, db, role_id=None, *, user_id=None, full_name=None, role_name=None, category=None,
                  product_ids=(), highlight_price=False, stock_lesson=False):
@@ -648,7 +709,7 @@ class MainWindow(QMainWindow):
         self.add_order_button = QPushButton('Добавить заказ')
         self.edit_order_button = QPushButton('Редактировать заказ')
         self.add_order_button.clicked.connect(self.open_add_order)
-        self.edit_order_button.setToolTip('Форма редактирования будет подключена в РТ 41')
+        self.edit_order_button.clicked.connect(self.show_orders)
         self.manager_button.clicked.connect(self.show_orders)
         self.admin_button = QPushButton('Админ-панель')
         self.admin_button.clicked.connect(self.show_admin)
@@ -737,7 +798,6 @@ class MainWindow(QMainWindow):
             else:
                 button.hide()
             button.setEnabled(allowed)
-        self.edit_order_button.setEnabled(False)
 
     def setup_cart(self):
         self.cart_dialog = QDialog(self)
@@ -922,6 +982,9 @@ class MainWindow(QMainWindow):
             line.addWidget(label)
             line.addStretch()
             if page is self.admin_page:
+                self.edit_selected = QPushButton('Редактировать заказ')
+                self.edit_selected.clicked.connect(self.open_edit_order)
+                line.addWidget(self.edit_selected)
                 roles = QPushButton('Справочник ролей')
                 roles.clicked.connect(self.show_admin)
                 line.addWidget(roles)
@@ -1001,6 +1064,22 @@ class MainWindow(QMainWindow):
         )
         self.detail_area.setWidget(card)
         self.switch_page(1)
+
+    def open_edit_order(self):
+        item = self.orders_table.currentItem()
+        if self.role_id != 1:
+            return
+        if not item or not item.data(Qt.UserRole):
+            QMessageBox.information(self, 'Заказы', 'Выберите заказ в списке.')
+            return
+        order_id = item.data(Qt.UserRole)
+        try:
+            form = EditOrderDialog(self.db, self, order_id)
+        except ORDER_ERRORS:
+            QMessageBox.warning(self, 'Заказы', 'Не удалось загрузить заказ.')
+            return
+        if form.exec() == QDialog.Accepted:
+            self.show_orders(order_id)
 
     def open_add_order(self):
         if self.role_id not in (1, 2):

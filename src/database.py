@@ -196,6 +196,39 @@ class Database:
                 (order_id, line.stock_item_id, line.quantity, line.price),
             )
 
+    def get_order(self, order_id):
+        rows = self.execute_query(
+            'SELECT order_date, user_id, status FROM public.orders WHERE order_id = %s', (order_id,)
+        )
+        if not rows:
+            raise ValueError('Заказ не найден')
+        return rows[0]
+
+    @contextmanager
+    def edit_order(self, actor_id, order_id):
+        with self.cursor() as cursor:
+            cursor.execute('SELECT role_id FROM public.users WHERE user_id = %s FOR SHARE', (actor_id,))
+            if cursor.fetchone() != (1,):
+                raise PermissionError('Требуются права администратора')
+            cursor.execute('SELECT status FROM public.orders WHERE order_id = %s FOR UPDATE', (order_id,))
+            row = cursor.fetchone()
+            if not row:
+                raise ValueError('Заказ не найден')
+            yield cursor, row[0]
+
+    def update_order(self, actor_id, order_id, order_date, client_id, status):
+        with self.edit_order(actor_id, order_id) as (cursor, old_status):
+            if status != old_status and (status not in ORDER_STATUSES or old_status == 'cancelled'):
+                raise ValueError('Недопустимый статус')
+            cursor.execute('''
+                UPDATE public.orders SET order_date = %s, user_id = %s, status = %s
+                WHERE order_id = %s AND EXISTS (
+                    SELECT 1 FROM public.users WHERE user_id = %s AND role_id = 3
+                )
+            ''', (order_date, client_id, status, order_id, client_id))
+            if not cursor.rowcount:
+                raise ValueError('Клиент не найден')
+
     def get_orders(self):
         # Суммы рассчитаны по ценам на момент оформления.
         return self.execute_query('''
