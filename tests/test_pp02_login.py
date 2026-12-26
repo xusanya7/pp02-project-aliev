@@ -534,3 +534,27 @@ def test_nested_roles(dialog, login, index):
     window.show_orders()
     window.back_button.click()
     assert window.stacked_widget.currentIndex() == 0
+
+
+@requires_db
+@pytest.mark.parametrize('login,expected', [
+    ('test_user_01', (True, True, True)),
+    ('test_user_02', (True, True, False)),
+    ('test_user_04', (False, False, False)),
+    (None, (False, False, False)),
+])
+def test_orders_button_visibility(dialog, login, expected):
+    if login:
+        dialog.login_input.setText(login)
+        dialog.login_button.click()
+    else:
+        dialog.open_guest()
+    window = dialog.main_window
+    buttons = (window.orders_button, window.add_order_button, window.edit_order_button)
+    assert tuple(b.isVisible() for b in buttons) == expected
+    assert window.order_button.isVisible() == (login == 'test_user_04')
+    window.role_id = None
+    window.setup_role_interface()
+    assert all(b.isHidden() and not b.isEnabled() for b in buttons)
+    assert not window.admin_button.isVisible()
+    assert not window.all_orders.isEnabled()

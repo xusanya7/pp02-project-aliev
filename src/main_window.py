@@ -469,11 +469,17 @@ class MainWindow(QMainWindow):
         self.setup_cart()
         self.order_button.setProperty('primary', True)
         self.order_button.clicked.connect(self.show_customer_action)
-        self.manager_button = QPushButton('Заказы')
+        self.orders_button = QPushButton('Заказы')
+        self.manager_button = self.orders_button
+        self.add_order_button = QPushButton('Добавить заказ')
+        self.edit_order_button = QPushButton('Редактировать заказ')
+        self.add_order_button.setToolTip('Форма добавления будет подключена в РТ 38')
+        self.edit_order_button.setToolTip('Форма редактирования будет подключена в РТ 41')
         self.manager_button.clicked.connect(self.show_orders)
         self.admin_button = QPushButton('Админ-панель')
         self.admin_button.clicked.connect(self.show_admin)
-        for button in (self.order_button, self.manager_button, self.admin_button):
+        for button in (self.order_button, self.orders_button, self.add_order_button,
+                       self.edit_order_button, self.admin_button):
             role_actions.addWidget(button)
         role_actions.addStretch()
         catalog.addLayout(role_actions)
@@ -534,21 +540,32 @@ class MainWindow(QMainWindow):
 
     def setup_role_interface(self):
         """Открыть доступ только к действиям текущей роли пользователя."""
-        self.role_stack.setVisible(self.role_id in (1, 2))
-        if self.role_id == 1:
-            self.role_stack.setCurrentWidget(self.admin_page)
-        elif self.role_id == 2:
-            self.role_stack.setCurrentWidget(self.manager_page)
-        else:
-            self.orders_page.setEnabled(False)
+        staff = self.role_id in (1, 2)
+        admin = self.role_id == 1
+        self.role_stack.setVisible(staff)
+        self.orders_page.setEnabled(staff)
+        if staff:
+            self.role_stack.setCurrentWidget(self.admin_page if admin else self.manager_page)
+        elif self.stacked_widget.currentWidget() is self.orders_page:
+            self.switch_page(0)
+
         permissions = (
             (self.order_button, self.role_id == 3),
-            (self.manager_button, self.role_id in (1, 2)),
-            (self.admin_button, self.role_id == 1),
+            (self.orders_button, staff),
+            (self.all_orders, staff),
+            (self.add_order_button, staff),
+            (self.edit_order_button, admin),
+            (self.admin_button, admin),
         )
         for button, allowed in permissions:
-            button.setVisible(allowed)
+            if allowed:
+                button.show()
+            else:
+                button.hide()
             button.setEnabled(allowed)
+        # Кнопки станут активны при подключении форм в РТ 38 и 41.
+        self.add_order_button.setEnabled(False)
+        self.edit_order_button.setEnabled(False)
 
     def setup_cart(self):
         self.cart_dialog = QDialog(self)
