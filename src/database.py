@@ -229,6 +229,28 @@ class Database:
             if not cursor.rowcount:
                 raise ValueError('Клиент не найден')
 
+    def update_order_date(self, actor_id, order_id, day):
+        with self.edit_order(actor_id, order_id) as (cursor, _):
+            cursor.execute('UPDATE public.orders SET order_date = %s WHERE order_id = %s', (day, order_id))
+
+    def remove_order_item(self, actor_id, order_id, item_id):
+        with self.edit_order(actor_id, order_id) as (cursor, status):
+            if status == 'cancelled':
+                raise ValueError('Заказ отменён')
+            cursor.execute('''
+                DELETE FROM public.order_items WHERE order_id = %s AND order_item_id = %s
+                RETURNING stock_item_id, quantity
+            ''', (order_id, item_id))
+            line = cursor.fetchone()
+            if not line:
+                raise ValueError('Позиция не найдена')
+            stock_id, quantity = line
+            if status != 'imported':
+                cursor.execute('''
+                    UPDATE public.stock_items SET available_quantity = available_quantity + %s
+                    WHERE stock_item_id = %s
+                ''', (quantity, stock_id))
+
     def get_orders(self):
         # Суммы рассчитаны по ценам на момент оформления.
         return self.execute_query('''
@@ -243,16 +265,18 @@ class Database:
             ORDER BY o.order_date DESC, o.order_id DESC
         ''')
 
-    def get_order_items(self, order_id):
-        return self.execute_query('''
+    def get_order_items(self, order_id, *, include_ids=False):
+        rows = self.execute_query('''
             SELECT COALESCE(p.product_name, 'Товар удалён'), v.variant_name,
-                   i.quantity, i.unit_price, COALESCE(SUM(i.quantity * i.unit_price) OVER (), 0)
+                   i.quantity, i.unit_price, COALESCE(SUM(i.quantity * i.unit_price) OVER (), 0), i.order_item_id
             FROM public.order_items i
             LEFT JOIN public.stock_items s USING (stock_item_id)
             LEFT JOIN public.products p USING (product_id)
             LEFT JOIN public.variants v USING (variant_id)
             WHERE i.order_id = %s ORDER BY i.order_item_id
         ''', (order_id,))
+
+        return rows if include_ids else [row[:-1] for row in rows]
 
     def get_products(self, *, category=None, search='', manufacturer=None, sort=0):
         """Получить каталог с общим набором параметризованных условий."""

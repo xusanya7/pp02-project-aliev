@@ -582,8 +582,27 @@ class EditOrderDialog(QDialog):
             layout.addWidget(QLabel(name))
             layout.addWidget(field)
         self.load_order_data()
+        self.changed = False
+        self.date_button = QPushButton('Сохранить дату')
+        self.date_button.clicked.connect(self.save_date)
+        layout.insertWidget(3, self.date_button)
+        self.items = parent.read_only_table(['Товар и вариант', 'Шт.', 'Сумма, ₽'])
+        self.items.setSelectionBehavior(QTableWidget.SelectRows)
+        self.items.setSelectionMode(QTableWidget.SingleSelection)
+        self.items.setMaximumHeight(155)
+        self.items.setMinimumWidth(505)
+        for column in (1, 2):
+            self.items.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        layout.addWidget(self.items)
+        self.total = QLabel()
+        self.total.setObjectName('price')
+        layout.addWidget(self.total)
+        self.remove_button = QPushButton('Удалить позицию')
+        self.remove_button.clicked.connect(self.remove_item)
+        layout.addWidget(self.remove_button)
+        self.load_items()
         actions = QHBoxLayout()
-        cancel = QPushButton('Отмена')
+        cancel = QPushButton('Закрыть')
         cancel.clicked.connect(self.reject)
         self.save_button = QPushButton('Сохранить')
         self.save_button.setObjectName('primary')
@@ -591,6 +610,50 @@ class EditOrderDialog(QDialog):
         actions.addWidget(cancel)
         actions.addWidget(self.save_button)
         layout.addLayout(actions)
+
+    def load_items(self):
+        rows = self.db.get_order_items(self.order_id, include_ids=True)
+        self.items.setRowCount(0)
+        self.items.setRowCount(len(rows))
+        for row, (name, variant, qty, price, total, key) in enumerate(rows):
+            for col, value in enumerate((f'{name} · {variant}', str(qty), f'{qty * price:.2f}')):
+                item = QTableWidgetItem(value)
+                item.setData(Qt.UserRole, key)
+                self.items.setItem(row, col, item)
+        self.total.setText(f'Итого: {rows[0][4] if rows else 0:.2f} ₽')
+        self.remove_button.setEnabled(bool(rows) and self.status_combo.currentData() != 'cancelled')
+
+    def save_date(self):
+        try:
+            self.db.update_order_date(self.parent().user_id, self.order_id, self.date_edit.date().toPython())
+        except ORDER_ERRORS:
+            QMessageBox.warning(self, 'Заказы', 'Не удалось изменить дату.')
+            return
+        self.changed = True
+        QMessageBox.information(self, 'Заказы', 'Дата обновлена')
+
+    def remove_item(self):
+        item = self.items.currentItem()
+        if not item:
+            QMessageBox.information(self, 'Заказы', 'Выберите позицию.')
+            return
+        name = self.items.item(item.row(), 0).text()
+        if QMessageBox.question(self, 'Удалить позицию', f'Удалить «{name}» из заказа № {self.order_id}?',
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            self.db.remove_order_item(self.parent().user_id, self.order_id, item.data(Qt.UserRole))
+            self.changed = True
+        except ORDER_ERRORS:
+            QMessageBox.warning(self, 'Заказы', 'Не удалось удалить позицию.')
+            return
+        try:
+            self.load_items()
+        except ORDER_ERRORS:
+            QMessageBox.warning(self, 'Заказы', 'Позиция удалена. Откройте заказ заново для обновления списка.')
+            self.accept()
+            return
+        QMessageBox.information(self, 'Заказы', 'Позиция удалена')
 
     def load_order_data(self):
         day, client, status = self.db.get_order(self.order_id)
@@ -1078,7 +1141,7 @@ class MainWindow(QMainWindow):
         except ORDER_ERRORS:
             QMessageBox.warning(self, 'Заказы', 'Не удалось загрузить заказ.')
             return
-        if form.exec() == QDialog.Accepted:
+        if form.exec() == QDialog.Accepted or form.changed:
             self.show_orders(order_id)
 
     def open_add_order(self):

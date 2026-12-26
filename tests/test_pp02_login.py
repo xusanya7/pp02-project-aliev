@@ -755,3 +755,34 @@ def test_admin_order_edit(dialog):
     finally:
         with db.cursor() as cursor:
             cursor.execute('DELETE FROM orders WHERE order_id = %s', (oid,))
+
+
+@requires_db
+def test_date_and_position_removal(dialog):
+    from datetime import date
+    from decimal import Decimal
+    from src.database import OrderLine
+
+    db = dialog.db
+    sql = 'SELECT available_quantity FROM stock_items WHERE stock_item_id = 1'
+    before = db.execute_query(sql)
+    oid = db.create_order(4, 'new')
+    try:
+        db.update_order_date(1, oid, date(2026, 12, 24))
+        assert db.get_order(oid) == (date(2026, 12, 24), 4, 'new')
+        db.add_order_item(oid, OrderLine(1, 1, 1, 2, Decimal('1492.50')))
+        key = db.get_order_items(oid, include_ids=True)[0][-1]
+        with pytest.raises(PermissionError):
+            db.remove_order_item(2, oid, key)
+        with pytest.raises(ValueError):
+            db.remove_order_item(1, oid, -1)
+        assert db.get_order_items(oid)[0][4] == 2985
+        db.remove_order_item(1, oid, key)
+        assert db.get_order_items(oid) == []
+        with pytest.raises(ValueError):
+            db.remove_order_item(1, oid, key)
+        assert db.execute_query(sql) == before
+    finally:
+        with db.cursor() as cursor:
+            cursor.execute('DELETE FROM order_items WHERE order_id = %s', (oid,))
+            cursor.execute('DELETE FROM orders WHERE order_id = %s', (oid,))
