@@ -383,6 +383,69 @@ def add_price_labels(layout, product, highlight_price=False, training_price=None
         layout.addWidget(badge)
 
 
+ORDER_STATUSES = {'new': 'Новый', 'confirmed': 'В обработке', 'completed': 'Завершён'}
+
+
+class AddOrderDialog(QDialog):
+    def __init__(self, db, parent):
+        super().__init__(parent)
+        self.db = db
+        self.order_id = None
+        self.setWindowTitle('Добавить заказ')
+        self.setMinimumWidth(420)
+        self.setup_ui()
+
+    def setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(10)
+        heading = QLabel('Добавить заказ')
+        heading.setObjectName('heading')
+        layout.addWidget(heading)
+        self.client_combo = QComboBox()
+        self.client_combo.setPlaceholderText('Выберите клиента')
+        self.status_combo = QComboBox()
+        for code, label in ORDER_STATUSES.items():
+            self.status_combo.addItem(label, code)
+        for label, field in [('Клиент', self.client_combo), ('Статус', self.status_combo)]:
+            field.setAccessibleName(label)
+            layout.addWidget(QLabel(label))
+            layout.addWidget(field)
+        actions = QHBoxLayout()
+        self.cancel_button = QPushButton('Отмена')
+        self.cancel_button.clicked.connect(self.reject)
+        self.save_button = QPushButton('Сохранить')
+        self.save_button.setProperty('primary', True)
+        self.save_button.clicked.connect(self.save_order)
+        actions.addWidget(self.cancel_button)
+        actions.addWidget(self.save_button)
+        layout.addLayout(actions)
+        self.save_button.setEnabled(False)
+        if self.parent().role_id in (1, 2):
+            for user_id, name in self.db.get_clients():
+                self.client_combo.addItem(f'{name} · ID {user_id}', user_id)
+        self.client_combo.setCurrentIndex(-1)
+        self.client_combo.currentIndexChanged.connect(self.update_save_button)
+        if not self.client_combo.count():
+            self.client_combo.setPlaceholderText('Нет доступных клиентов')
+
+    def update_save_button(self):
+        self.save_button.setEnabled(self.client_combo.currentData() is not None)
+
+    def save_order(self):
+        client = self.client_combo.currentData()
+        status = self.status_combo.currentData()
+        if self.parent().role_id not in (1, 2) or not client or status not in ORDER_STATUSES or self.order_id:
+            return
+        try:
+            self.order_id = self.db.create_order(client, status)
+        except (DatabaseUnavailable, psycopg.Error, ValueError):
+            QMessageBox.critical(self, 'Ошибка', 'Заказ не сохранён. Проверьте клиента и подключение к базе.')
+            return
+        QMessageBox.information(self, 'Заказы', f'Заказ добавлен. Номер заказа: {self.order_id}.')
+        self.accept()
+
+
 class MainWindow(QMainWindow):
     def __init__(self, db, role_id=None, *, user_id=None, full_name=None, role_name=None, category=None,
                  product_ids=(), highlight_price=False, stock_lesson=False):
@@ -473,7 +536,7 @@ class MainWindow(QMainWindow):
         self.manager_button = self.orders_button
         self.add_order_button = QPushButton('Добавить заказ')
         self.edit_order_button = QPushButton('Редактировать заказ')
-        self.add_order_button.setToolTip('Форма добавления будет подключена в РТ 38')
+        self.add_order_button.clicked.connect(self.open_add_order)
         self.edit_order_button.setToolTip('Форма редактирования будет подключена в РТ 41')
         self.manager_button.clicked.connect(self.show_orders)
         self.admin_button = QPushButton('Админ-панель')
@@ -563,8 +626,6 @@ class MainWindow(QMainWindow):
             else:
                 button.hide()
             button.setEnabled(allowed)
-        # Кнопки станут активны при подключении форм в РТ 38 и 41.
-        self.add_order_button.setEnabled(False)
         self.edit_order_button.setEnabled(False)
 
     def setup_cart(self):
@@ -830,14 +891,29 @@ class MainWindow(QMainWindow):
         self.detail_area.setWidget(card)
         self.switch_page(1)
 
-    def show_orders(self):
-        if self.role_id not in (1, 2) or not self.load_orders():
+    def open_add_order(self):
+        if self.role_id not in (1, 2):
+            return
+        try:
+            dialog = AddOrderDialog(self.db, self)
+        except (DatabaseUnavailable, psycopg.Error):
+            QMessageBox.warning(self, 'Заказы', 'Не удалось получить список клиентов.')
+            return
+        if dialog.exec() == QDialog.Accepted:
+            self.show_orders(dialog.order_id)
+        dialog.deleteLater()
+
+    def show_orders(self, selected_id=None):
+        # Сигнал clicked передаёт флаг checked, он не является номером заказа.
+        if isinstance(selected_id, bool):
+            selected_id = None
+        if self.role_id not in (1, 2) or not self.load_orders(selected_id):
             return
         if self.stacked_widget.currentIndex() != 2:
             self.orders_origin = self.stacked_widget.currentIndex()
         self.switch_page(2)
 
-    def load_orders(self):
+    def load_orders(self, selected_id=None):
         if self.role_id not in (1, 2):
             return False
         try:
@@ -845,10 +921,10 @@ class MainWindow(QMainWindow):
         except (DatabaseUnavailable, psycopg.Error):
             QMessageBox.warning(self, 'Заказы', 'Не удалось загрузить заказы.')
             return False
-        labels = {'imported': 'Импортирован', 'new': 'Новый', 'confirmed': 'Подтверждён',
-                  'completed': 'Завершён', 'cancelled': 'Отменён'}
+        labels = {**ORDER_STATUSES, 'imported': 'Импортирован', 'cancelled': 'Отменён'}
         previous = self.orders_table.currentItem()
-        selected_id = previous.data(Qt.UserRole) if previous else None
+        if selected_id is None and previous:
+            selected_id = previous.data(Qt.UserRole)
         self.order_total_label.hide()
         self.details_table.hide()
         self.details_table.setRowCount(0)
@@ -864,6 +940,7 @@ class MainWindow(QMainWindow):
                 self.orders_table.setItem(row, col, item)
             if number == selected_id:
                 self.orders_table.selectRow(row)
+                self.orders_table.scrollToItem(self.orders_table.item(row, 0))
                 self.load_order_details(number)
         return True
 

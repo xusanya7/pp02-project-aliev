@@ -158,6 +158,26 @@ class Database:
                 )
         return order_id
 
+    def get_clients(self):
+        return self.execute_query('''
+            SELECT user_id, CONCAT_WS(' ', last_name, first_name, NULLIF(TRIM(middle_name), ''))
+            FROM public.users WHERE role_id = 3 ORDER BY user_id
+        ''')
+
+    def create_order(self, client_id, status):
+        if status not in ('new', 'confirmed', 'completed'):
+            raise ValueError('Неизвестный статус')
+        with self.cursor() as cursor:
+            cursor.execute('''
+                INSERT INTO public.orders (order_date, user_id, status)
+                SELECT %s, user_id, %s FROM public.users WHERE user_id = %s AND role_id = 3
+                RETURNING order_id
+            ''', (date.today(), status, client_id))
+            row = cursor.fetchone()
+            if not row:
+                raise ValueError('Клиент не найден')
+            return row[0]
+
     def get_orders(self):
         # Суммы рассчитаны по ценам на момент оформления.
         return self.execute_query('''

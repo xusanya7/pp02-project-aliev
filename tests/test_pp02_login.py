@@ -626,3 +626,35 @@ def test_refresh_order_details(dialog, monkeypatch):
     monkeypatch.setattr(window.db, 'get_order_items', lambda pid: pytest.fail('Пустой ID'))
     window.load_order_details(None)
     window.load_total(None)
+
+
+@requires_db
+def test_staff_order_dialog(dialog, monkeypatch):
+    from src.main_window import AddOrderDialog
+    from unittest.mock import Mock
+
+    dialog.login_input.setText('test_user_02')
+    dialog.login_button.click()
+    window = dialog.main_window
+    create = Mock(return_value=701)
+    monkeypatch.setattr(window.db, 'create_order', create)
+    form = AddOrderDialog(window.db, window)
+    assert not form.save_button.isEnabled() and form.status_combo.currentText() == 'Новый'
+    assert form.client_combo.findData(window.user_id) == -1
+    form.cancel_button.click()
+    create.assert_not_called()
+    form = AddOrderDialog(window.db, window)
+    form.client_combo.setCurrentIndex(form.client_combo.findData(4))
+    form.status_combo.setCurrentIndex(1)
+    form.save_button.click()
+    create.assert_called_once_with(4, 'confirmed')
+    assert form.order_id == 701 and form.result() == QDialog.Accepted
+
+
+@requires_db
+def test_reject_invalid_customer(dialog):
+    with pytest.raises(ValueError, match='Клиент'):
+        dialog.db.create_order(-1, 'new')
+    with pytest.raises(ValueError, match='статус'):
+        dialog.db.create_order(4, 'invalid')
+    assert dialog.db.get_clients()
