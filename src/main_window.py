@@ -773,6 +773,10 @@ class MainWindow(QMainWindow):
             self.details_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.details_table.hide()
         orders.addWidget(self.details_table, 1)
+        self.order_total_label = QLabel()
+        self.order_total_label.setObjectName('price')
+        self.order_total_label.hide()
+        orders.addWidget(self.order_total_label, alignment=Qt.AlignRight)
 
     def update_title(self, index):
         title = ('Каталог', 'Карточка товара', 'Заказы')[index]
@@ -843,6 +847,9 @@ class MainWindow(QMainWindow):
             return False
         labels = {'imported': 'Импортирован', 'new': 'Новый', 'confirmed': 'Подтверждён',
                   'completed': 'Завершён', 'cancelled': 'Отменён'}
+        previous = self.orders_table.currentItem()
+        selected_id = previous.data(Qt.UserRole) if previous else None
+        self.order_total_label.hide()
         self.details_table.hide()
         self.details_table.setRowCount(0)
         self.details_title.setText('Выберите заказ, чтобы посмотреть состав.' if rows else 'Заказов пока нет.')
@@ -855,6 +862,9 @@ class MainWindow(QMainWindow):
                 item.setData(Qt.UserRole, number)
                 item.setToolTip(f'Заказ № {number}')
                 self.orders_table.setItem(row, col, item)
+            if number == selected_id:
+                self.orders_table.selectRow(row)
+                self.load_order_details(number)
         return True
 
     def on_order_click(self, row, column):
@@ -863,8 +873,9 @@ class MainWindow(QMainWindow):
             self.load_order_details(item.data(Qt.UserRole))
 
     def load_order_details(self, order_id):
-        if self.role_id not in (1, 2) or order_id is None:
+        if self.role_id not in (1, 2) or not order_id:
             return
+        self.order_total_label.hide()
         self.details_table.hide()
         self.details_table.setRowCount(0)
         try:
@@ -872,17 +883,31 @@ class MainWindow(QMainWindow):
         except (DatabaseUnavailable, psycopg.Error):
             self.details_title.setText('Не удалось загрузить состав заказа.')
             return
+        self.load_total(order_id, rows)
         if not rows:
             self.details_title.setText(f'Заказ № {order_id} не содержит позиций.')
             return
         self.details_title.setText(f'Состав заказа № {order_id}')
         self.details_table.setRowCount(len(rows))
-        for row, (product, variant, qty, price) in enumerate(rows):
+        for row, (product, variant, qty, price, _) in enumerate(rows):
             values = (f'{product} · {variant}' if variant else product, str(qty),
                       f'{price:.2f}', f'{price * qty:.2f}')
             for col, value in enumerate(values):
                 self.details_table.setItem(row, col, QTableWidgetItem(value))
         self.details_table.show()
+
+    def load_total(self, order_id, rows=None):
+        """Получить сумму из того же снимка данных, что и позиции."""
+        if self.role_id not in (1, 2) or not order_id:
+            return
+        if rows is None:
+            rows = self.db.get_order_items(order_id)
+        total = rows[0][4] if rows else Decimal(0)
+        self.order_total_label.setText(f'Итого: {total:.2f} ₽')
+        self.order_total_label.show()
+        current = self.orders_table.currentRow()
+        if current >= 0 and self.orders_table.item(current, 0).data(Qt.UserRole) == order_id:
+            self.orders_table.item(current, 2).setText(f'{total:.2f} ₽')
 
     def show_admin(self):
         """Показать результат проверки справочника ролей администратору."""

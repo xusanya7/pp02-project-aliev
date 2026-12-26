@@ -175,7 +175,7 @@ class Database:
     def get_order_items(self, order_id):
         return self.execute_query('''
             SELECT COALESCE(p.product_name, 'Товар удалён'), v.variant_name,
-                   i.quantity, i.unit_price
+                   i.quantity, i.unit_price, COALESCE(SUM(i.quantity * i.unit_price) OVER (), 0)
             FROM public.order_items i
             LEFT JOIN public.stock_items s USING (stock_item_id)
             LEFT JOIN public.products p USING (product_id)

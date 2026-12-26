@@ -596,3 +596,33 @@ def test_guest_cannot_read_orders(dialog, monkeypatch):
     assert not window.load_orders()
     window.load_order_details(1)
     assert not window.details_table.isVisible()
+
+
+@requires_db
+def test_refresh_order_details(dialog, monkeypatch):
+    from decimal import Decimal
+
+    dialog.login_input.setText('test_user_02')
+    dialog.login_button.click()
+    window = dialog.main_window
+    window.show_orders()
+    table = window.orders_table
+    table.selectRow(0)
+    order_id = table.item(0, 0).data(Qt.UserRole)
+    window.on_order_click(0, 0)
+    assert window.order_total_label.text() == 'Итого: ' + table.item(0, 2).text()
+    original = window.total_label.text()
+    monkeypatch.setattr(window.db, 'get_order_items', lambda pid: [
+        ('Леска', '0,18 мм', 2, Decimal('142.50'), Decimal('285.00'))
+    ])
+    window.load_orders()
+    assert table.currentItem().data(Qt.UserRole) == order_id
+    assert window.order_total_label.text() == 'Итого: 285.00 ₽'
+    assert window.total_label.text() == original
+    monkeypatch.setattr(window.db, 'get_order_items', lambda pid: [])
+    window.load_order_details(order_id)
+    assert window.order_total_label.text() == 'Итого: 0.00 ₽'
+    assert window.details_table.isHidden()
+    monkeypatch.setattr(window.db, 'get_order_items', lambda pid: pytest.fail('Пустой ID'))
+    window.load_order_details(None)
+    window.load_total(None)
