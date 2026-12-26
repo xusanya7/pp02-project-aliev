@@ -810,3 +810,33 @@ def test_delete_order_transaction(dialog, monkeypatch):
     assert db.get_order_items(oid) == [] and db.execute_query(sql) == before
     with pytest.raises(ValueError):
         db.get_order(oid)
+
+
+@requires_db
+def test_refresh_selection_after_change(dialog, monkeypatch):
+    from datetime import date
+    from PySide6.QtCore import Qt
+
+    dialog.login_input.setText('test_user_01')
+    dialog.login_button.click()
+    window = dialog.main_window
+    rows = [(n, date.today(), 'Клиент', 0, 'new') for n in (33, 22, 11)]
+    monkeypatch.setattr(window.db, 'get_orders', lambda: rows)
+    monkeypatch.setattr(window.db, 'get_order_items', lambda oid: [])
+    table = window.orders_table
+    window.refresh_after_change(22)
+    assert table.currentItem().data(Qt.UserRole) == 22
+    rows.reverse()
+    rows[1] = (22, date.today(), 'Клиент', 0, 'confirmed')
+    window.refresh_after_change(22)
+    assert table.item(table.currentRow(), 3).text() == 'В обработке'
+    rows.pop(1)
+    window.refresh_after_change(deleted_row=1)
+    assert table.currentItem().data(Qt.UserRole) == 33
+    rows.pop()
+    window.refresh_after_change(deleted_row=1)
+    assert table.currentItem().data(Qt.UserRole) == 11
+    rows.clear()
+    window.refresh_after_change(deleted_row=0)
+    assert table.rowCount() == 0 and window.details_table.rowCount() == 0
+    assert window.order_total_label.isHidden() and 'пока нет' in window.details_title.text()

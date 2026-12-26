@@ -1152,7 +1152,7 @@ class MainWindow(QMainWindow):
         except ORDER_ERRORS:
             QMessageBox.warning(self, 'Заказы', 'Не удалось удалить заказ. Проверьте права и подключение.')
             return
-        self.show_orders()
+        self.refresh_after_change(deleted_row=item.row())
         QMessageBox.information(self, 'Заказы', 'Заказ удалён')
 
     def open_edit_order(self):
@@ -1169,7 +1169,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, 'Заказы', 'Не удалось загрузить заказ.')
             return
         if form.exec() == QDialog.Accepted or form.changed:
-            self.show_orders(order_id)
+            self.refresh_after_change(order_id)
+        form.deleteLater()
 
     def open_add_order(self):
         if self.role_id not in (1, 2):
@@ -1183,20 +1184,28 @@ class MainWindow(QMainWindow):
             items = AddOrderDialog(self.db, self, dialog.order_id)
             items.exec()
             items.deleteLater()
-            self.show_orders(dialog.order_id)
+            self.refresh_after_change(dialog.order_id)
         dialog.deleteLater()
 
-    def show_orders(self, selected_id=None):
+    def refresh_after_change(self, order_id=None, *, deleted_row=None):
+        # После фиксации не оставляем на экране старые строки, даже если сеть недоступна.
+        self.orders_table.setRowCount(0)
+        self.details_table.setRowCount(0)
+        self.order_total_label.hide()
+        self.details_title.setText('Обновите список заказов.')
+        self.show_orders(order_id, fallback_row=deleted_row)
+
+    def show_orders(self, selected_id=None, *, fallback_row=None):
         # Сигнал clicked передаёт флаг checked, он не является номером заказа.
         if isinstance(selected_id, bool):
             selected_id = None
-        if self.role_id not in (1, 2) or not self.load_orders(selected_id):
+        if self.role_id not in (1, 2) or not self.load_orders(selected_id, fallback_row=fallback_row):
             return
         if self.stacked_widget.currentIndex() != 2:
             self.orders_origin = self.stacked_widget.currentIndex()
         self.switch_page(2)
 
-    def load_orders(self, selected_id=None):
+    def load_orders(self, selected_id=None, *, fallback_row=None):
         if self.role_id not in (1, 2):
             return False
         try:
@@ -1204,6 +1213,8 @@ class MainWindow(QMainWindow):
         except (DatabaseUnavailable, psycopg.Error):
             QMessageBox.warning(self, 'Заказы', 'Не удалось загрузить заказы.')
             return False
+        if rows and fallback_row is not None:
+            selected_id = rows[min(max(0, fallback_row), len(rows) - 1)][0]
         previous = self.orders_table.currentItem()
         if selected_id is None and previous:
             selected_id = previous.data(Qt.UserRole)
