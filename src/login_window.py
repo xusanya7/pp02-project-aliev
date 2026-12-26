@@ -8,6 +8,8 @@ from .main_window import MainWindow, RESOURCES
 
 def validate_login(raw: str) -> tuple[str | None, str | None]:
     """Проверить ввод до обращения к базе, сохранив регистр и внутренние пробелы."""
+    if not raw:
+        return None, 'Введите логин'
     login = raw.strip()
     if not login:
         return None, 'Введите логин (пробелы не считаются)'
@@ -87,6 +89,17 @@ class LoginWindow(QDialog):
         QMessageBox.information(self, 'Информация', f'Добро пожаловать, {self.full_name}!')
         window.show()
         self.accept()
+
+    def closeEvent(self, event):
+        """Крестик открывает гостевой каталог. Отмена и Escape завершают вход."""
+        if self.isVisible() and self.main_window is None:
+            self.open_guest()
+            if self.main_window is None:
+                event.ignore()
+                return
+            event.accept()
+            return
+        super().closeEvent(event)
 
     def open_guest(self):
         """Открыть каталог без профиля и действий покупателя."""

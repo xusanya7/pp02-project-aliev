@@ -133,6 +133,7 @@ class ProductCard(QDialog):
         actions = QHBoxLayout()
         self.add_button = QPushButton('В корзину')
         self.add_button.setProperty('primary', True)
+        self.add_button.setVisible(getattr(self.parent(), 'role_id', None) == 3)
         self.add_button.clicked.connect(self.add_selected_to_cart)
         close = QPushButton('Закрыть')
         close.clicked.connect(self.reject)

@@ -21,7 +21,7 @@ def dialog(monkeypatch):
     yield form
     if form.main_window is not None:
         form.main_window.close()
-    form.close()
+    form.reject()
     app.processEvents()
     db.close_all()
 
@@ -30,14 +30,12 @@ def button(dialog, caption):
     return next(b for b in dialog.findChildren(QPushButton) if b.text() == caption)
 
 
-@pytest.mark.parametrize("action", ["close", "escape", "cancel"])
+@pytest.mark.parametrize("action", ["escape", "cancel"])
 def test_cancel(dialog, action):
     if action == "escape":
         QTest.keyClick(dialog, Qt.Key_Escape)
-    elif action == "cancel":
-        button(dialog, "Отмена").click()
     else:
-        dialog.close()
+        button(dialog, "Отмена").click()
     assert dialog.result() == QDialog.Rejected
     assert not dialog.isVisible() and dialog.main_window is None
 
@@ -175,7 +173,7 @@ def test_invalid_input_before_lookup(dialog, monkeypatch, raw):
     dialog.login_input.setText(raw)
     dialog.login_button.click()
     assert errors == ["Логин должен содержать минимум 3 символа" if raw.strip()
-                      else "Введите логин (пробелы не считаются)"]
+                      else "Введите логин (пробелы не считаются)" if raw else "Введите логин"]
     assert dialog.isVisible() and dialog.main_window is None
 
 
@@ -471,3 +469,43 @@ def test_delete_rollback(dialog):
         db.delete_product(pid)
     assert db.get_product_details(pid) == before
     assert not db.delete_product(-1)
+
+
+@requires_db
+def test_close_login_opens_read_only_guest(dialog):
+    from src.main_window import ProductCard
+
+    dialog.close()
+    guest = dialog.main_window
+    assert guest.isVisible() and guest.user_id is None and not dialog.isVisible()
+    assert not guest.order_button.isVisible()
+    card = ProductCard(1, guest)
+    card.show()
+    assert not card.add_button.isVisible() and not card.delete_button.isVisible()
+    card.add_selected_to_cart()
+    guest.confirm_order()
+    assert guest.cart_table.rowCount() == 0
+    card.close()
+
+
+@requires_db
+def test_identity_after_cart_edit_and_removal(dialog):
+    from src.main_window import ProductCard
+
+    dialog.login_input.setText('test_user_04')
+    dialog.login_button.click()
+    window = dialog.main_window
+    table = window.cart_table
+    for pid in (1, 9):
+        card = ProductCard(pid, window)
+        card.add_button.click()
+    assert table.isColumnHidden(4)
+    table.selectRow(1)
+    window.change_quantity_spin.setValue(2)
+    window.change_button.click()
+    assert table.item(1, 4).text() == '9'
+    table.selectRow(0)
+    window.remove_button.click()
+    assert table.item(0, 4).text() == '9'
+    assert table.item(0, 4).data(Qt.UserRole)['stock_item_id'] == 25
+    assert table.item(0, 1).text() == '2'
