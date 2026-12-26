@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
-from .database import DatabaseUnavailable, OrderLine, StockError
+from .database import ORDER_STATUSES, STATUS_LABELS, DatabaseUnavailable, OrderLine, StockError
 from .discount import DISCOUNT_PERCENT, calculate_discount, calculate_price, discount_color
 
 
@@ -383,9 +383,6 @@ def add_price_labels(layout, product, highlight_price=False, training_price=None
         layout.addWidget(badge)
 
 
-ORDER_STATUSES = {'new': 'Новый', 'confirmed': 'В обработке', 'completed': 'Завершён'}
-
-
 class AddOrderDialog(QDialog):
     def __init__(self, db, parent, order_id=None):
         super().__init__(parent)
@@ -410,6 +407,8 @@ class AddOrderDialog(QDialog):
         self.status_combo = QComboBox()
         for code, label in ORDER_STATUSES.items():
             self.status_combo.addItem(label, code)
+        self.status_combo.setCurrentIndex(0)
+        self.status_combo.setToolTip('Статус будет виден в списке заказов')
         for label, field in [('Клиент', self.client_combo), ('Статус', self.status_combo)]:
             field.setAccessibleName(label)
             layout.addWidget(QLabel(label))
@@ -1036,7 +1035,6 @@ class MainWindow(QMainWindow):
         except (DatabaseUnavailable, psycopg.Error):
             QMessageBox.warning(self, 'Заказы', 'Не удалось загрузить заказы.')
             return False
-        labels = {**ORDER_STATUSES, 'imported': 'Импортирован', 'cancelled': 'Отменён'}
         previous = self.orders_table.currentItem()
         if selected_id is None and previous:
             selected_id = previous.data(Qt.UserRole)
@@ -1047,7 +1045,7 @@ class MainWindow(QMainWindow):
         self.orders_table.setRowCount(0)
         self.orders_table.setRowCount(len(rows))
         for row, (number, date, name, total, status) in enumerate(rows):
-            values = (date.strftime('%d.%m.%Y'), name, f'{total:.2f} ₽', labels.get(status, status or 'Новый'))
+            values = (date.strftime('%d.%m.%Y'), name, f'{total:.2f} ₽', STATUS_LABELS.get(status, status or 'Не указан'))
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.UserRole, number)

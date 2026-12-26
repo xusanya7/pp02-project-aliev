@@ -703,3 +703,27 @@ def test_order_item_rollback(dialog):
     with pytest.raises(psycopg.errors.CheckViolation):
         db.add_order_item(oid, OrderLine(1, 1, 1, 1, Decimal('-1')))
     assert db.execute_query(sql) == before
+
+
+@requires_db
+@pytest.mark.parametrize('code,label', [('new', 'Новый'), ('confirmed', 'В обработке'), ('completed', 'Завершён')])
+def test_order_status_roundtrip(dialog, code, label):
+    from src.main_window import AddOrderDialog
+
+    dialog.login_input.setText('test_user_02')
+    dialog.login_button.click()
+    window = dialog.main_window
+    form = AddOrderDialog(window.db, window)
+    form.client_combo.setCurrentIndex(form.client_combo.findData(4))
+    form.status_combo.setCurrentText(label)
+    form.save_button.click()
+    oid = form.order_id
+    assert oid
+    try:
+        assert window.db.execute_query('SELECT status FROM orders WHERE order_id = %s', (oid,)) == [(code,)]
+        window.show_orders(oid)
+        table = window.orders_table
+        assert table.item(table.currentRow(), 3).text() == label
+    finally:
+        with window.db.cursor() as cursor:
+            cursor.execute('DELETE FROM orders WHERE order_id = %s', (oid,))

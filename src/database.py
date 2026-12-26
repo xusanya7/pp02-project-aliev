@@ -10,6 +10,9 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 from .discount import DISCOUNT_PERCENT
 
 
+ORDER_STATUSES = {'new': 'Новый', 'confirmed': 'В обработке', 'completed': 'Завершён'}
+STATUS_LABELS = {**ORDER_STATUSES, 'imported': 'Импортирован', 'cancelled': 'Отменён'}
+
 SQL = Path(__file__).with_name('sql')
 CATALOG_SELECT = (SQL / 'filter_catalog.sql').read_text(encoding='utf-8')
 CATALOG_SQL = CATALOG_SELECT + ' ORDER BY product_id'
@@ -165,7 +168,7 @@ class Database:
         ''')
 
     def create_order(self, client_id, status):
-        if status not in ('new', 'confirmed', 'completed'):
+        if status not in ORDER_STATUSES:
             raise ValueError('Неизвестный статус')
         with self.cursor() as cursor:
             cursor.execute('''
