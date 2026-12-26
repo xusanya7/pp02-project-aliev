@@ -509,3 +509,28 @@ def test_identity_after_cart_edit_and_removal(dialog):
     assert table.item(0, 4).text() == '9'
     assert table.item(0, 4).data(Qt.UserRole)['stock_item_id'] == 25
     assert table.item(0, 1).text() == '2'
+
+
+@requires_db
+@pytest.mark.parametrize('login,index', [('test_user_01', 1), ('test_user_02', 0),
+                                         ('test_user_04', None), (None, None)])
+def test_nested_roles(dialog, login, index):
+    if login:
+        dialog.login_input.setText(login)
+        dialog.login_button.click()
+    else:
+        dialog.open_guest()
+    window = dialog.main_window
+    stack = window.role_stack
+    assert stack.parentWidget() is window.orders_page and stack.count() == 2
+    window.show_orders()
+    if index is None:
+        assert window.stacked_widget.currentIndex() == 0
+        assert stack.isHidden() and not window.manager_button.isVisible()
+        return
+    assert stack.currentIndex() == index and stack.isVisible()
+    assert window.admin_page.isVisible() == (index == 1)
+    assert window.manager_page.isVisible() == (index == 0)
+    window.show_orders()
+    window.back_button.click()
+    assert window.stacked_widget.currentIndex() == 0

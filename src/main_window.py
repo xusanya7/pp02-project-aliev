@@ -469,7 +469,7 @@ class MainWindow(QMainWindow):
         self.setup_cart()
         self.order_button.setProperty('primary', True)
         self.order_button.clicked.connect(self.show_customer_action)
-        self.manager_button = QPushButton('Заказы (менеджер)')
+        self.manager_button = QPushButton('Заказы')
         self.manager_button.clicked.connect(self.show_orders)
         self.admin_button = QPushButton('Админ-панель')
         self.admin_button.clicked.connect(self.show_admin)
@@ -534,7 +534,13 @@ class MainWindow(QMainWindow):
 
     def setup_role_interface(self):
         """Открыть доступ только к действиям текущей роли пользователя."""
-        # У гостя роль не задана. Он может пользоваться только каталогом.
+        self.role_stack.setVisible(self.role_id in (1, 2))
+        if self.role_id == 1:
+            self.role_stack.setCurrentWidget(self.admin_page)
+        elif self.role_id == 2:
+            self.role_stack.setCurrentWidget(self.manager_page)
+        else:
+            self.orders_page.setEnabled(False)
         permissions = (
             (self.order_button, self.role_id == 3),
             (self.manager_button, self.role_id in (1, 2)),
@@ -716,6 +722,27 @@ class MainWindow(QMainWindow):
         details.addWidget(self.all_orders)
 
         orders = QVBoxLayout(self.orders_page)
+        self.role_stack = QStackedWidget()
+        self.manager_page = QWidget()
+        self.admin_page = QWidget()
+        for page, title in ((self.manager_page, 'Менеджер'), (self.admin_page, 'Администратор')):
+            line = QHBoxLayout(page)
+            line.setContentsMargins(0, 0, 0, 0)
+            label = QLabel(title)
+            label.setObjectName('productName')
+            line.addWidget(label)
+            line.addStretch()
+            if page is self.admin_page:
+                roles = QPushButton('Справочник ролей')
+                roles.clicked.connect(self.show_admin)
+                line.addWidget(roles)
+            refresh = QPushButton('Обновить список')
+            refresh.clicked.connect(self.show_orders)
+            line.addWidget(refresh)
+            self.role_stack.addWidget(page)
+        self.role_stack.setMaximumHeight(self.role_stack.sizeHint().height() + 6)
+        orders.addWidget(self.role_stack)
+        self.orders_origin = 0
         self.orders_table = self.read_only_table(['Заказ', 'Дата', 'Статус'])
         orders.addWidget(self.orders_table)
 
@@ -739,8 +766,10 @@ class MainWindow(QMainWindow):
 
     def go_back(self):
         current_index = self.stacked_widget.currentIndex()
-        if current_index > 0:
-            self.switch_page(current_index - 1)
+        if current_index == 2:
+            self.switch_page(self.orders_origin)
+        elif current_index == 1:
+            self.switch_page(0)
 
     def open_product_card(self, product_id):
         card = ProductCard(product_id, self)
@@ -787,6 +816,8 @@ class MainWindow(QMainWindow):
             values = (f'№ {number}', date.strftime('%d.%m.%Y'), labels.get(status, status))
             for col, value in enumerate(values):
                 self.orders_table.setItem(row, col, QTableWidgetItem(value))
+        if self.stacked_widget.currentIndex() != 2:
+            self.orders_origin = self.stacked_widget.currentIndex()
         self.switch_page(2)
 
     def show_admin(self):
