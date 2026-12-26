@@ -1048,6 +1048,9 @@ class MainWindow(QMainWindow):
                 self.edit_selected = QPushButton('Редактировать заказ')
                 self.edit_selected.clicked.connect(self.open_edit_order)
                 line.addWidget(self.edit_selected)
+                self.delete_selected = QPushButton('Удалить заказ')
+                self.delete_selected.clicked.connect(self.delete_order)
+                line.addWidget(self.delete_selected)
                 roles = QPushButton('Справочник ролей')
                 roles.clicked.connect(self.show_admin)
                 line.addWidget(roles)
@@ -1127,6 +1130,30 @@ class MainWindow(QMainWindow):
         )
         self.detail_area.setWidget(card)
         self.switch_page(1)
+
+    def delete_order(self):
+        if self.role_id != 1:
+            return
+        item = self.orders_table.currentItem()
+        if not item or not item.data(Qt.UserRole):
+            QMessageBox.information(self, 'Заказы', 'Выберите заказ в списке.')
+            return
+        order_id = item.data(Qt.UserRole)
+        answer = QMessageBox.question(self, 'Удалить заказ',
+                                      f'Вы уверены, что хотите удалить заказ № {order_id} и все его позиции?',
+                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            self.db.delete_order(self.user_id, order_id)
+        except psycopg.errors.ForeignKeyViolation:
+            QMessageBox.warning(self, 'Заказы', 'Заказ не удалён. На него ссылаются другие записи.')
+            return
+        except ORDER_ERRORS:
+            QMessageBox.warning(self, 'Заказы', 'Не удалось удалить заказ. Проверьте права и подключение.')
+            return
+        self.show_orders()
+        QMessageBox.information(self, 'Заказы', 'Заказ удалён')
 
     def open_edit_order(self):
         item = self.orders_table.currentItem()

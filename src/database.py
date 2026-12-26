@@ -251,6 +251,20 @@ class Database:
                     WHERE stock_item_id = %s
                 ''', (quantity, stock_id))
 
+    @staticmethod
+    def _delete_order_lines(cursor, order_id, status):
+        cursor.execute('DELETE FROM public.order_items WHERE order_id = %s RETURNING stock_item_id, quantity',
+                       (order_id,))
+        if status not in ('cancelled', 'imported'):
+            for stock_id, quantity in sorted(cursor.fetchall()):
+                cursor.execute('UPDATE public.stock_items SET available_quantity = available_quantity + %s '
+                               'WHERE stock_item_id = %s', (quantity, stock_id))
+
+    def delete_order(self, actor_id, order_id):
+        with self.edit_order(actor_id, order_id) as (cursor, status):
+            self._delete_order_lines(cursor, order_id, status)
+            cursor.execute('DELETE FROM public.orders WHERE order_id = %s', (order_id,))
+
     def get_orders(self):
         # Суммы рассчитаны по ценам на момент оформления.
         return self.execute_query('''

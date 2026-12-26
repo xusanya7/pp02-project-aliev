@@ -786,3 +786,27 @@ def test_date_and_position_removal(dialog):
         with db.cursor() as cursor:
             cursor.execute('DELETE FROM order_items WHERE order_id = %s', (oid,))
             cursor.execute('DELETE FROM orders WHERE order_id = %s', (oid,))
+
+
+@requires_db
+def test_delete_order_transaction(dialog, monkeypatch):
+    from decimal import Decimal
+    from src.database import OrderLine
+    import psycopg
+
+    db = dialog.db
+    sql = 'SELECT available_quantity FROM stock_items WHERE stock_item_id = 1'
+    before = db.execute_query(sql)
+    oid = db.create_order(4, 'new')
+    db.add_order_item(oid, OrderLine(1, 1, 1, 2, Decimal('1492.50')))
+    with pytest.raises(PermissionError):
+        db.delete_order(2, oid)
+    with monkeypatch.context() as patch:
+        patch.setattr(db, '_delete_order_lines', lambda *args: None)
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            db.delete_order(1, oid)
+    assert db.get_order(oid)[1] == 4 and len(db.get_order_items(oid)) == 1
+    db.delete_order(1, oid)
+    assert db.get_order_items(oid) == [] and db.execute_query(sql) == before
+    with pytest.raises(ValueError):
+        db.get_order(oid)
